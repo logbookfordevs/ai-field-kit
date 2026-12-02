@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { backgroundStatus, stopBackground, startBackground, restartBackground } from "./background.js";
 import { SettingsStore } from "./settings.js";
-import { startFieldwork } from "./server.js";
+import { DEFAULT_PORT, startFieldwork } from "./server.js";
+import { createServer } from "node:net";
 
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -73,6 +74,22 @@ describe("background instance verification", () => {
     await expect(startBackground(store, port === 4310 ? 4311 : 4310)).rejects.toThrow("Run afk stop");
     const response = await fetch(`${app.url}/api/status`, { headers: { "x-afk-token": app.token } });
     expect(response.ok).toBe(true);
+  });
+
+  it("prefers the stable default port and falls back only when it is taken", async () => {
+    const directory = await home();
+    const blocker = createServer();
+    const blocked = await new Promise<boolean>(accept => { blocker.once("error", () => accept(false)); blocker.listen(DEFAULT_PORT, "127.0.0.1", () => accept(true)); });
+    if (blocked) cleanup.push(() => new Promise(accept => blocker.close(accept)));
+    const fallback = await startFieldwork(new SettingsStore(directory));
+    cleanup.push(fallback.close);
+    expect(new URL(fallback.url).port).not.toBe(String(DEFAULT_PORT));
+    if (!blocked) return;
+    await new Promise(accept => blocker.close(accept));
+    cleanup.pop();
+    const stable = await startFieldwork(new SettingsStore(directory));
+    cleanup.push(stable.close);
+    expect(new URL(stable.url).port).toBe(String(DEFAULT_PORT));
   });
 
   it("does not fall back when a requested port is occupied", async () => {
