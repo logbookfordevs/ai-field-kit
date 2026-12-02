@@ -24,6 +24,8 @@ async function body(request: IncomingMessage, limit = 8_000_000): Promise<Record
   return value as Record<string, unknown>;
 }
 
+export const DEFAULT_PORT = 4310;
+
 export async function startFieldwork(store = new SettingsStore(), port = 0, options: { shutdownMs?: number; web?: string } = {}): Promise<{ url: string; token: string; close: () => Promise<void> }> {
   let closeApp: (() => Promise<void>) | undefined;
   let shutdown: Promise<void> | undefined;
@@ -92,10 +94,19 @@ export async function startFieldwork(store = new SettingsStore(), port = 0, opti
       response.end(JSON.stringify({ error: error instanceof Error ? error.message : "Operation failed.", ...duplicate }));
     });
   });
-  await new Promise<void>((accept, reject) => { server.once("error", error => {
-    const code = (error as NodeJS.ErrnoException).code;
-    reject(code === "EADDRINUSE" ? new Error(`Port ${port} is already in use. Choose another --port or stop the server using it.`) : error);
-  }); server.listen(port, "127.0.0.1", accept); });
+  const listen = (target: number) => new Promise<void>((accept, reject) => {
+    const onError = (error: NodeJS.ErrnoException) => reject(error);
+    server.once("error", onError);
+    server.listen(target, "127.0.0.1", () => { server.off("error", onError); accept(); });
+  });
+  try {
+    await listen(port || DEFAULT_PORT);
+  } catch (error) {
+    const inUse = (error as NodeJS.ErrnoException).code === "EADDRINUSE";
+    if (inUse && port) throw new Error(`Port ${port} is already in use. Choose another --port or stop the server using it.`);
+    if (!inUse) throw error;
+    await listen(0);
+  }
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("Could not start AFK.");
   const schedule = startSchedule(operations.schedule, {

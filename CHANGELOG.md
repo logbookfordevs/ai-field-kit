@@ -11,6 +11,8 @@ This changelog tracks meaningful updates by version and date.
 
 ## Next Release
 
+- App: `afk` and `afk start` now open on a stable `http://127.0.0.1:4310` so the URL can be bookmarked, falling back to a free port only when 4310 is taken.
+
 ## v2.2.4 - 2026-11-20
 
 ### Added
