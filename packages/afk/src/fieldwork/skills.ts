@@ -11,6 +11,7 @@ import { offFolder, ToolSkills } from "./tool-skills.js";
 import { writeInvocationChoice } from "./invocation.js";
 import { readSourceNote, writeSourceNote } from "./skill-origin.js";
 import { withoutInvocationFields } from "./invocation-fields.js";
+import { applyPin, comparableSkill, readPin, type DescriptionPin } from "./skill-description.js";
 import { readNativeMetadata, readOriginalInvocation, unknownInvocation, type SkillInvocation } from "./skill-metadata.js";
 
 /** A Global skill is on when the user turned it on alone or an enabled pack owns it. */
@@ -78,8 +79,8 @@ async function exists(path: string): Promise<boolean> {
   }
 }
 
-// AFK's own bookkeeping files and invocation edits don't make two copies of a skill different.
-async function comparableFiles(path: string): Promise<Map<string, string>> {
+// AFK's own bookkeeping files, invocation edits and a pinned description don't make two copies of a skill different.
+async function comparableFiles(path: string, pin?: DescriptionPin): Promise<Map<string, string>> {
   const files = new Map<string, string>();
   const hash = (content: string | Buffer): string => createHash("sha256").update(content).digest("hex");
   const walk = async (folder: string, prefix = ""): Promise<void> => {
@@ -95,7 +96,7 @@ async function comparableFiles(path: string): Promise<Map<string, string>> {
   const regular = (key: string): boolean => files.get(key)?.startsWith("link:") === false;
   if (regular("SKILL.md")) {
     const metadata = regular("agents/openai.yaml") ? await readFile(join(path, "agents/openai.yaml"), "utf8") : null;
-    const comparable = withoutInvocationFields(await readFile(join(path, "SKILL.md"), "utf8"), metadata);
+    const comparable = withoutInvocationFields(comparableSkill(await readFile(join(path, "SKILL.md"), "utf8"), pin), metadata);
     files.set("SKILL.md", hash(comparable.skill));
     if (metadata !== null) {
       if (comparable.metadata === null) files.delete("agents/openai.yaml");
@@ -262,7 +263,8 @@ export class SkillLibrary {
     const stored = (scope === "Global" ? await this.library.location(name) : undefined) ?? join(root, ".disabled", name);
     if (!await exists(join(live, "SKILL.md")) || !await exists(join(stored, "SKILL.md"))) return undefined;
     if ((await lstat(live)).isSymbolicLink() || (await lstat(stored)).isSymbolicLink()) return undefined;
-    return { name, live, stored, identical: isDeepStrictEqual(await comparableFiles(live), await comparableFiles(stored)) };
+    const pin = await readPin(stored);
+    return { name, live, stored, identical: isDeepStrictEqual(await comparableFiles(live, pin), await comparableFiles(stored, pin)) };
   }
 
   async duplicates(settings: Settings, scope: string): Promise<DuplicateCopy[]> {
@@ -317,8 +319,10 @@ export class SkillLibrary {
     const packOwned = settings.profiles.some(profile => profile.enabled.includes("Global") && profile.skills.includes(name));
     const replace = async (): Promise<void> => {
       if (keep === "installed") {
+        const pin = await readPin(stored);
         await rm(stored, { recursive: true, force: true });
         await cp(live, stored, { recursive: true, verbatimSymlinks: true });
+        if (pin) await applyPin(stored, pin);
         if (storage === "library") {
           const receipt = (await lockReceipts(globalLockPath(this.store.home)))[name];
           const record = await this.library.record(name);

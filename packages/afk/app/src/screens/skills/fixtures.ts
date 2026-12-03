@@ -88,6 +88,7 @@ export function editorView(name: string, overrides: Partial<SkillEditorView> = {
     content: `---\nname: ${name}\ndescription: Plans a change.\n---\n\n# ${name}\n\nWrite the plan first.\n`,
     invocation: "Automatic allowed",
     updates: "none",
+    description: { current: "Plans a change." },
     ...overrides,
   };
 }

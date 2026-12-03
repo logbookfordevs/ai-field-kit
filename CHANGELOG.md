@@ -11,6 +11,10 @@ This changelog tracks meaningful updates by version and date.
 
 ## Next Release
 
+### Added
+
+- **Write your own description for a stored skill and keep getting its updates.** The skill editor's Description section saves a description that AFK puts back after every update, reinstall or adopted reinstall, while the skill's instructions, references and scripts keep updating. A new description from the repository is shown until you keep yours or switch to it. Use it to shorten long descriptions so skills can stay automatic.
+
 ## v2.2.5 - 2026-12-02
 
 - App: `afk` and `afk start` now open on a stable `http://127.0.0.1:4310` so the URL can be bookmarked, falling back to a free port only when 4310 is taken.

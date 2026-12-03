@@ -11,7 +11,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import { runCommand as run, type CommandResult } from "./command-runner.js";
 import { containsControl, DISCOVERY_AGENTS, DISCOVERY_WINDOWS, isProfileGroup, LOCAL_PROFILE_SOURCE, profileGroups, SettingsStore, UPLOADED_SOURCE, validateSettings, skillName, type Profile, type ProfileGroup, type Settings } from "./settings.js";
 import { setInvocation } from "./invocation.js";
-import { openSkillEditor, saveSkillEdit, type UpdatesChoice } from "./skill-editor.js";
+import { openSkillEditor, saveSkillDescription, saveSkillEdit, type UpdatesChoice } from "./skill-editor.js";
 import { adoptSkill, type AdoptDestination } from "./adopt.js";
 import { trackToolRun } from "./tool-run.js";
 import { resolveDuplicate } from "./duplicates.js";
@@ -48,7 +48,7 @@ function validateInput(operation: Operation, data: Record<string, unknown>): voi
     "skills/update": ["scope"], "skills/delete-preview": ["scope"], "skills/bulk": ["scope", "action"],
     "skills-sharing/state": ["scope"], "skills-sharing/set": ["scope"],
     "skill/delete-preview": ["name", "scope"], "skill/delete": ["name", "scope"],
-    "skill/availability": ["name", "scope"], "skill/read": ["name", "scope"], "skill/editor": ["name"], "skill/edit": ["name", "file"],
+    "skill/availability": ["name", "scope"], "skill/read": ["name", "scope"], "skill/editor": ["name"], "skill/edit": ["name", "file"], "skill/description": ["name"],
     "rules/existing": ["id"], "rules/adopt": ["id"], "rules/overwrite": ["id"],
     "rules/disconnect": ["id"], "discovery-window": ["agent", "window"], "agent-folders/enable": ["path"], "agent-folders/disable": ["path"], "agent-folders/remove": ["path"], "agent-folders/add": ["name", "global"],
     "migration/apply": ["fingerprint"],
@@ -57,7 +57,7 @@ function validateInput(operation: Operation, data: Record<string, unknown>): voi
   };
   const optionalText: Partial<Record<Operation, string[]>> = {
     "pack/save": ["id", "name", "source", "description"], "kit/drop": ["from"], "kit/add": ["source"], "kit/install": ["packName", "scope", "agent"], "kit/upload-preview": ["archive", "name", "folder"], "kit/upload-install": ["packName"], "project/save": ["previous"],
-    "skill/read": ["file", "folder"], "skill/editor": ["file"], "skill/edit": ["updates"], "rules/save": ["expectedHash"], folders: ["path"], "agent-folders/add": ["project"],
+    "skill/read": ["file", "folder"], "skill/editor": ["file"], "skill/edit": ["updates"], "skill/description": ["description"], "rules/save": ["expectedHash"], folders: ["path"], "agent-folders/add": ["project"],
   };
   for (const key of requiredText[operation] ?? []) {
     if (typeof data[key] !== "string" || !data[key].trim()) throw new Error(`Provide ${key} as a nonempty string.`);
@@ -67,7 +67,7 @@ function validateInput(operation: Operation, data: Record<string, unknown>): voi
   }
   if (operation === "skill/edit" && typeof data.content !== "string") throw new Error("Provide content as a string.");
   if (operation === "skill/adopt" && !["library", "machine"].includes(String(data.to))) throw new Error("Choose library or machine.");
-  for (const key of ["local", "update", "clean", "enabled", "confirmed", "prepare", "brief", "bookmark"]) {
+  for (const key of ["local", "update", "clean", "enabled", "confirmed", "prepare", "brief", "bookmark", "reset"]) {
     if (data[key] !== undefined && typeof data[key] !== "boolean") throw new Error(`Provide ${key} as true or false.`);
   }
   if (operation === "skills/delete-preview" || operation === "skills/bulk" || (operation === "skills/update" && data.names !== undefined)) {
@@ -965,6 +965,7 @@ export class FieldworkOperations {
       return { path, files, file, content: await readFile(target, "utf8") };
     }
     if (operation === "skill/editor") return await openSkillEditor(store, settings, String(data.name), typeof data.file === "string" ? data.file : undefined);
+    if (operation === "skill/description") return await saveSkillDescription(store, settings, { name: String(data.name), ...(typeof data.description === "string" ? { description: data.description } : {}), ...(data.reset === true ? { reset: true } : {}) });
     if (operation === "skill/edit") return await saveSkillEdit(store, settings, { name: String(data.name), file: String(data.file), content: String(data.content), ...(data.updates ? { updates: data.updates as UpdatesChoice } : {}) });
     if (operation === "pack/read") { return { content: await library.readGroup(settings, String(data.id)) }; }
     if (operation === "tool/state") return { tools: settings.tools, runs: toolRuns, home: store.home };
