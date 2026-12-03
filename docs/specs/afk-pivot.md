@@ -151,6 +151,20 @@ owned links to shared storage so later Global changes flow through. A physical
 project-local skill restores its own original metadata. These controls do not
 claim support for every agent.
 
+A stored Global skill (library or machine storage, not tool or pack copies) can carry the
+user's own description. `skill/description` writes it into `SKILL.md` and records it in
+`.afk-description.json` beside the skill with the upstream description it replaced; it is one
+library commit and never sets the skill's `updates` choice. Every path that replaces a stored
+copy carries the pin across: the staged copy of an update before files are compared, so an
+unchanged repository is not reported as updated; `storeSkills` on reinstall; and an adopted
+reinstall that wins over the stored copy. A copy whose description is neither the user's nor
+the recorded upstream one brings a new upstream description: it is recorded and flagged
+(`upstreamChanged`) until the user saves their description again or resets. Duplicate
+comparison reads a pinned copy with its upstream description, so a fresh install of the same
+files is identical. Editing the description inside `SKILL.md` moves the pin. Reset restores the
+upstream description and removes the pin. A `SKILL.md` rewritten outside AFK is reported as
+`drifted`. Project skills and direct Skills CLI writes through a link are not covered.
+
 Update skills runs `afk skills update -g` or `afk skills update -p <project>` through
 shared operations. Skills CLI updates tracked installations in an isolated home
 and workspace. Changed copies replace their existing physical storage locations;

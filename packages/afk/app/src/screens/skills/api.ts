@@ -1,11 +1,11 @@
 import type { KitStatus } from "../../../../src/fieldwork/kit.js";
 import type { Settings } from "../../../../src/fieldwork/settings.js";
 import type { NestedSkillEntry, SkillEntry } from "../../../../src/fieldwork/skills.js";
-import type { SkillEditorView } from "../../../../src/fieldwork/skill-editor.js";
+import type { DescriptionState, SkillEditorView } from "../../../../src/fieldwork/skill-editor.js";
 import type { previewDeletion } from "../../../../src/fieldwork/deletion.js";
 import { useOperation, type Read } from "@/api/hooks";
 
-export type { NestedSkillEntry, SkillEntry, SkillEditorView };
+export type { DescriptionState, NestedSkillEntry, SkillEntry, SkillEditorView };
 
 export interface AppState {
   settings: Settings;
@@ -52,6 +52,7 @@ declare module "@/api/operations" {
   interface OperationResults {
     "skill/editor": SkillEditorView;
     "skill/edit": unknown;
+    "skill/description": DescriptionState;
     "skill/read": SkillFile;
     "skill/delete-preview": DeletionPreview;
     "skills/delete-preview": BulkDeletionReview;

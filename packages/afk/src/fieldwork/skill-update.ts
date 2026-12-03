@@ -9,6 +9,7 @@ import { emptySettings, skillName, type Settings, type SettingsStore } from "./s
 import { SettingsStore as Store } from "./settings.js";
 import { SkillLibrary } from "./skills.js";
 import { setInvocation } from "./invocation.js";
+import { applyPin, readPin } from "./skill-description.js";
 import { Library } from "./library.js";
 import { readLock, stagedLockPath, storeSkills, type StagedSkill } from "./library-install.js";
 import { originOf, UNVERIFIED_REVISION, type SkillOrigin } from "./skill-origin.js";
@@ -88,6 +89,8 @@ export async function updateSkills(store: SettingsStore, settings: Settings, sco
     if (scope !== "Global") stagedSettings.projects.push({ name: scope, path: project });
     for (const snapshot of snapshots) {
       if (await optional(join(snapshot.staged, "SKILL.md")) === null) throw new Error(`Updated source removed ${snapshot.entry.name}. Original skills preserved; review upstream removal manually.`);
+      const pin = await readPin(snapshot.path);
+      if (pin) await applyPin(snapshot.staged, pin);
       if (await digest(snapshot.staged) === snapshot.before) continue;
       await rm(join(snapshot.staged, ".afk-invocation-original.json"), { force: true });
       const mode = settings.preferences[`${scope}|${snapshot.entry.name}`] || (snapshot.entry.invocationInherited ? settings.preferences[`Global|${snapshot.entry.name}`] : undefined);
@@ -196,6 +199,8 @@ async function updateStoredSkills(store: SettingsStore, settings: Settings, prog
     let updated = 0;
     for (const snapshot of snapshots) {
       if (await optional(join(snapshot.staged, "SKILL.md")) === null) throw new Error(`Updated source removed ${snapshot.name}. Original skills preserved; review upstream removal manually.`);
+      const pin = await readPin(snapshot.path);
+      if (pin) await applyPin(snapshot.staged, pin);
       const entry = updatedLock[snapshot.name] ?? {};
       const reported = typeof entry.skillFolderHash === "string" && entry.skillFolderHash !== UNVERIFIED_REVISION ? entry.skillFolderHash : undefined;
       const revision = reported ?? snapshot.revision;

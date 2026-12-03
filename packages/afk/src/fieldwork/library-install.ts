@@ -5,6 +5,7 @@ import { writeInvocationChoice } from "./invocation.js";
 import { Library, type InvocationChoice, type Storage } from "./library.js";
 import { sameSkillName, skillName, type Settings, type SettingsStore } from "./settings.js";
 import { writeSourceNote } from "./skill-origin.js";
+import { applyPin, readPin } from "./skill-description.js";
 
 export interface StagedSkill {
   name: string;
@@ -104,6 +105,10 @@ export async function storeSkills(store: SettingsStore, staged: StagedSkill[], o
       const keep = (path: string): boolean => to !== "library" || dirname(path) !== skill.path || basename(path) !== ".afk-source.json";
       await cp(skill.path, fresh, { recursive: true, dereference: true, errorOnExist: true, force: false, filter: keep });
       undo(() => rm(fresh, { recursive: true, force: true }));
+      const previous = from ? library.storagePath(skill.name, from) : undefined;
+      // An update arrives already pinned, with what it learned about the upstream description; a reinstall takes the pin from the copy it replaces.
+      const pin = await readPin(fresh) ?? (previous ? await readPin(previous) : undefined);
+      if (pin) await applyPin(fresh, pin);
       const mode = choice(original.preferences[`Global|${skill.name}`]);
       if (mode) await writeInvocationChoice(fresh, mode);
       if (to !== "library" && skill.source) await writeSourceNote(fresh, { source: skill.source, skillPath: skill.skillPath, revision: skill.revision });
@@ -114,7 +119,6 @@ export async function storeSkills(store: SettingsStore, staged: StagedSkill[], o
         await library.unlink(skill.name);
         undo(async () => { if (wasOn) await library.link(skill.name); });
       }
-      const previous = from ? library.storagePath(skill.name, from) : undefined;
       if (previous) {
         const aside = join(dirname(previous), `.afk-old-${randomUUID()}`);
         await rename(previous, aside);

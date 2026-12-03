@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { useClient } from "@/api/ClientProvider";
 import { Segmented } from "@/components/Segmented";
+import { DescriptionPin } from "@/screens/skills/DescriptionPin";
 import { useToast } from "@/components/Toast";
 import type { SkillEditorView } from "@/screens/skills/api";
 import { Markdown } from "@/screens/skills/Markdown";
@@ -51,6 +52,7 @@ export function SkillEditor({ name, onDirtyChange, blocked, textRef, focusText =
   const askRef = useRef<HTMLDivElement>(null);
 
   const [file, setFile] = useState("SKILL.md");
+  const [revision, setRevision] = useState(0);
 
   useEffect(() => {
     let live = true;
@@ -65,7 +67,7 @@ export function SkillEditor({ name, onDirtyChange, blocked, textRef, focusText =
       setError("");
     });
     return () => { live = false; };
-  }, [client, name, file]);
+  }, [client, name, file, revision]);
 
   const loaded = view !== null;
   useEffect(() => {
@@ -88,6 +90,7 @@ export function SkillEditor({ name, onDirtyChange, blocked, textRef, focusText =
   const markdown = /\.md$/i.test(view.file);
   const showPreview = markdown && pane === "preview";
   const note = readOnly ? "" : updatesNote(view);
+  const describable = view.readOnly === undefined;
   const hasFiles = view.files.length > 1;
   const message = error || blocked;
 
@@ -117,6 +120,7 @@ export function SkillEditor({ name, onDirtyChange, blocked, textRef, focusText =
 
   return (
     <div className="editor">
+      {describable ? <DescriptionPin name={name} state={view.description} blocked={dirty ? "Save or revert your file edit before changing the description." : ""} onSaved={() => setRevision(value => value + 1)} /> : null}
       <div className="editor-head">
         <h3 id={headingId}>{view.file}</h3>
         {hasFiles ? (

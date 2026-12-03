@@ -165,6 +165,17 @@ reapplies your Manual/Automatic choice. For a skill that updates from a reposito
 first save asks whether to **keep your version** (its updates stop) or **let updates
 replace your edits**. Tool skills, pack skills and skills AFK does not store open read-only.
 
+### Your own description
+
+The editor's **Description** section lets you replace the description agents read to decide
+when to start a skill, for example to shorten a long one so the skill can stay automatic.
+Saving it is one save named `Set <name> description` and never asks about updates: the rest
+of the skill keeps updating, and AFK puts your description back after every update and
+reinstall. When an update brings a new description from the repository, the editor shows it
+until you choose **Keep mine** or **Use the repository's**. If something outside AFK
+rewrites `SKILL.md`, the editor offers to put yours back. `afk manage skill/description`
+does the same headlessly.
+
 ## Try later
 
 Try later holds repository bookmarks (`favoriteSources`). A bookmark can select specific

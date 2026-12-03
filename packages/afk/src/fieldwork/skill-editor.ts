@@ -2,6 +2,7 @@ import { lstat, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs
 import { isAbsolute, join } from "node:path";
 import { parseDocument } from "yaml";
 import { writeInvocationChoice } from "./invocation.js";
+import { checkDescription, descriptionOf, PIN_FILE, readPin, removePin, withDescription, writePin } from "./skill-description.js";
 import { isRepositorySource } from "./kit.js";
 import { type InvocationChoice, type Storage } from "./library.js";
 import { SkillLibrary } from "./skills.js";
@@ -9,12 +10,25 @@ import type { Settings, SettingsStore } from "./settings.js";
 
 const MAX_BYTES = 500_000;
 const MAX_FILES = 200;
-const MANAGED = ["SKILL.md", "agents/openai.yaml", ".afk-invocation-original.json"];
+const MANAGED = ["SKILL.md", "agents/openai.yaml", ".afk-invocation-original.json", PIN_FILE];
 
 export type UpdatesChoice = "keep" | "replace";
 
 /** What an edit means for later updates: no source to update from, still to be asked, or already decided. */
 export type UpdatesState = "none" | "ask" | "replace" | "stopped";
+
+/** The description agents read, and whether it is the user's own, kept through updates. */
+export interface DescriptionState {
+  current: string | null;
+  /** The user's own description; absent while the skill uses the repository's. */
+  pinned?: string;
+  /** The repository's description, when the user pinned their own. */
+  upstream?: string | null;
+  /** An update brought a new upstream description since the user last saved theirs. */
+  upstreamChanged?: boolean;
+  /** SKILL.md no longer carries the pinned description, for example after an update outside AFK. */
+  drifted?: boolean;
+}
 
 export interface SkillEditorView {
   name: string;
@@ -29,6 +43,7 @@ export interface SkillEditorView {
   invocation: InvocationChoice;
   source?: string;
   updates: UpdatesState;
+  description: DescriptionState;
 }
 
 export interface SkillEdit {
@@ -137,6 +152,13 @@ async function textOf(path: string): Promise<{ content: string | null; reason?: 
   return { content: text };
 }
 
+async function descriptionState(folder: string): Promise<DescriptionState> {
+  const current = descriptionOf(await readFile(join(folder, "SKILL.md"), "utf8"));
+  const pin = await readPin(folder);
+  if (!pin) return { current };
+  return { current, pinned: pin.description, upstream: pin.upstream, ...(pin.upstreamChanged ? { upstreamChanged: true } : {}), ...(current !== pin.description ? { drifted: true } : {}) };
+}
+
 export async function openSkillEditor(store: SettingsStore, settings: Settings, name: string, file = "SKILL.md"): Promise<SkillEditorView> {
   const located = await locate(store, settings, name);
   const base = await realpath(located.base);
@@ -146,6 +168,7 @@ export async function openSkillEditor(store: SettingsStore, settings: Settings, 
   return {
     name, ...(located.storage ? { storage: located.storage } : {}), path: located.base, files: await listFiles(base), file, content,
     ...(readOnly ? { readOnly } : {}), invocation: located.invocation, ...(located.source ? { source: located.source } : {}), updates: located.updates,
+    description: await descriptionState(base),
   };
 }
 
@@ -186,6 +209,7 @@ export async function saveSkillEdit(store: SettingsStore, settings: Settings, ed
     const original = await readFile(target, "utf8");
     try {
       await writeFile(target, edit.content);
+      if (edit.file === "SKILL.md") await followPin(folder, edit.content);
       if (located.invocation && (edit.file === "SKILL.md" || edit.file === "agents/openai.yaml")) await writeInvocationChoice(folder, located.invocation);
       if (located.storage === "library" && decided && decided !== (await library.record(edit.name))?.updates) {
         const record = await library.record(edit.name);
@@ -200,4 +224,57 @@ export async function saveSkillEdit(store: SettingsStore, settings: Settings, ed
   if (located.storage === "library") await library.change(`Edit ${edit.name}`, write);
   else await write();
   return { file: edit.file };
+}
+
+// The pin follows a description edited in the file itself, so the next update keeps what the user last wrote.
+async function followPin(folder: string, content: string): Promise<void> {
+  const pin = await readPin(folder), written = descriptionOf(content);
+  if (pin && written && written !== pin.description) await writePin(folder, { description: written, upstream: pin.upstream });
+}
+
+export interface DescriptionEdit {
+  name: string;
+  /** The user's own description, kept through updates and reinstalls. */
+  description?: string;
+  /** Puts the repository's description back and stops keeping the user's. */
+  reset?: boolean;
+}
+
+/** Pins or resets a stored skill's description without asking about updates: everything else in the skill keeps updating. */
+export async function saveSkillDescription(store: SettingsStore, settings: Settings, edit: DescriptionEdit): Promise<DescriptionState> {
+  const description = edit.reset ? undefined : checkDescription(edit.description);
+  const located = await locate(store, settings, edit.name);
+  if (located.readOnly) throw new Error(located.readOnly);
+  const folder = await realpath(located.base);
+  await checkManaged(folder);
+  const path = join(folder, "SKILL.md");
+  if (description === undefined && !await readPin(folder)) return descriptionState(folder);
+
+  const write = async (): Promise<void> => {
+    const before = await snapshot(folder);
+    try {
+      const skill = await readFile(path, "utf8"), pin = await readPin(folder);
+      if (description === undefined) {
+        if (!pin) return;
+        const restored = withDescription(skill, descriptionOf(skill) === pin.description ? pin.upstream : descriptionOf(skill));
+        if (restored === undefined) throw new Error("SKILL.md must start with valid YAML frontmatter between --- lines.");
+        await writeFile(path, restored);
+        await removePin(folder);
+        return;
+      }
+      const current = descriptionOf(skill);
+      const upstream = pin ? (current === pin.description ? pin.upstream : current) : current;
+      const pinned = withDescription(skill, description);
+      if (pinned === undefined) throw new Error("SKILL.md must start with valid YAML frontmatter between --- lines.");
+      await writeFile(path, pinned);
+      await writePin(folder, { description, upstream });
+    } catch (error) {
+      await restore(folder, before);
+      throw error;
+    }
+  };
+  const message = description === undefined ? `Reset ${edit.name} description` : `Set ${edit.name} description`;
+  if (located.storage === "library") await new SkillLibrary(store).library.change(message, write);
+  else await write();
+  return descriptionState(folder);
 }
