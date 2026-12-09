@@ -7,7 +7,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { emptySettings, skillName, type Settings, type SettingsStore } from "./settings.js";
 import { SettingsStore as Store } from "./settings.js";
-import { SkillLibrary } from "./skills.js";
+import { globalLockPath, SkillLibrary } from "./skills.js";
 import { setInvocation } from "./invocation.js";
 import { applyPin, readPin } from "./skill-description.js";
 import { Library } from "./library.js";
@@ -39,7 +39,47 @@ async function digest(path: string): Promise<string> {
 
 export async function updateSkills(store: SettingsStore, settings: Settings, scope: string, progress: (value: UpdateProgress) => void, runner: UpdateRunner = run, signal?: AbortSignal, selectedNames?: string[]): Promise<UpdateProgress> {
   if (selectedNames && (!selectedNames.length || !selectedNames.every(skillName) || new Set(selectedNames).size !== selectedNames.length)) throw new Error("Select unique skill names.");
-  if (scope === "Global" && await new Library(store.home).exists()) return updateStoredSkills(store, settings, progress, runner, signal, selectedNames);
+  if (scope === "Global" && await new Library(store.home).exists()) return updateLibraryScope(store, settings, progress, runner, signal, selectedNames);
+  return updateInstalledSkills(store, settings, scope, progress, runner, signal, selectedNames);
+}
+
+/** Skills Skills CLI installed as real folders in the Global agent folder, which AFK tracks but does not store. */
+async function installedOnly(store: SettingsStore, settings: Settings, selectedNames?: string[]): Promise<string[]> {
+  const receipt = await optional(globalLockPath(store.home));
+  if (!receipt) return [];
+  const tracked = (JSON.parse(receipt) as { skills?: Record<string, unknown> }).skills ?? {};
+  const toolOwned = new Set(settings.tools.flatMap(tool => tool.provides ?? []));
+  const library = new Library(store.home), names: string[] = [];
+  for (const entry of await new SkillLibrary(store).inventory(settings, "Global")) {
+    if (selectedNames && !selectedNames.includes(entry.name)) continue;
+    if (!Object.hasOwn(tracked, entry.name) || toolOwned.has(entry.name) || entry.storage || await library.storage(entry.name)) continue;
+    if ((await lstat(entry.path)).isSymbolicLink()) continue;
+    names.push(entry.name);
+  }
+  return names;
+}
+
+// Stored skills update through the library; skills Skills CLI installed in place update where they are, after the stored ones.
+async function updateLibraryScope(store: SettingsStore, settings: Settings, progress: (value: UpdateProgress) => void, runner: UpdateRunner, signal?: AbortSignal, selectedNames?: string[]): Promise<UpdateProgress> {
+  const installed = await installedOnly(store, settings, selectedNames);
+  if (!installed.length) return updateStoredSkills(store, settings, progress, runner, signal, selectedNames);
+  const stored = selectedNames?.filter(name => !installed.includes(name));
+  if (stored && !stored.length) return updateInstalledSkills(store, settings, "Global", progress, runner, signal, installed);
+
+  const first = await updateStoredSkills(store, settings, progress, runner, signal, stored);
+  if (first.code !== 0 || first.cancelled) return first;
+  const combine = (value: UpdateProgress): UpdateProgress => ({
+    ...value, output: first.output + value.output,
+    ...(first.startedAt !== undefined ? { startedAt: first.startedAt } : {}),
+    ...(selectedNames ? { names: selectedNames } : {}),
+    ...(value.updated !== undefined ? { updated: (first.updated ?? 0) + value.updated } : {}),
+    ...(first.unchecked ? { unchecked: first.unchecked } : {}),
+  });
+  return combine(await updateInstalledSkills(store, await store.read(), "Global", value => progress(combine(value)), runner, signal, installed));
+}
+
+/** Updates skills in place in a scope's agent folder through Skills CLI receipts, replacing each changed folder. */
+async function updateInstalledSkills(store: SettingsStore, settings: Settings, scope: string, progress: (value: UpdateProgress) => void, runner: UpdateRunner, signal?: AbortSignal, selectedNames?: string[]): Promise<UpdateProgress> {
   const toolOwned = new Map(settings.tools.flatMap(tool => (tool.provides ?? []).map(name => [name, tool.name] as const)));
   const library = new SkillLibrary(store), root = library.root(settings, scope);
   const temporary = await mkdtemp(join(tmpdir(), "afk-skill-update-"));

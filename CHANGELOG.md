@@ -11,6 +11,10 @@ This changelog tracks meaningful updates by version and date.
 
 ## Next Release
 
+### Fixed
+
+- **Update works for skills Skills CLI installed in place,** such as `afk-cli` kept on this machine, instead of failing with “missing from this scope”. Update all now includes them too.
+
 ## v2.2.6 - 2026-12-09
 
 ### Added

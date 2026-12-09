@@ -172,7 +172,7 @@ availability links and AFK invocation preferences remain intact. Failures before
 application leave originals unchanged; application failures restore backed-up
 copies. Concurrent local edits abort application. Progress and output remain
 available for the current app session after closing the dialog. Direct Skills CLI
-updates bypass this protection; untracked prepared copies remain untracked.
+updates bypass this protection; untracked prepared copies remain untracked. With a library, stored skills update through it, and Global skills that Skills CLI installed in place and tracks (kept on this machine or not yet placed) then update in place in the same run.
 
 A skill has one stored copy per scope. When an installation writes a real folder at a
 skill's live path while AFK already stores a copy under that name, the installed copy wins:
