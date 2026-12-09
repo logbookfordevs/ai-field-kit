@@ -14,6 +14,7 @@ This changelog tracks meaningful updates by version and date.
 ### Added
 
 - **Your own description for a project skill.** `afk manage skill/description` takes a project `scope`. The description is kept in this machine's settings, so only `SKILL.md` changes in the project, and AFK puts it back after updating or installing that project's skills, flagging a new description from the repository as it does for stored skills.
+- **A pack from a project's own skills.** A pack source of `Project: <name>` links Global to that project's skill folders, so other projects can use them while the project stays their only home. Nothing is copied or downloaded, Global refuses changes and updates that would write into the project, and `state` (`packMembersMissing`) and `afk doctor` say why a member is missing on a machine without the project.
 - **`afk manage skills/reapply`** puts a scope's saved invocation choices and project descriptions back after Skills CLI ran outside AFK.
 
 ### Fixed

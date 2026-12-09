@@ -65,7 +65,27 @@ selected skill names, readiness, and enabled targets, plus either one source ref
 and `skills` lists every member in order). Each skill comes from exactly one source.
 Optional `description`, `origin` and `sourceNames` are display metadata and are not part of
 the definition hash that ties machine-local activation to a pack. Create a pack from a
-repository, existing Global skills, or a pasted or fetched manifest.
+repository, existing Global skills, a configured project's own skills, or a pasted or fetched
+manifest.
+
+A group whose source is `Project: <configured project name>` resolves each member to that
+project's `.agents/skills/<name>`, which must be a real folder with `SKILL.md`, never a link.
+`locate` resolves a Global name listed under a project source to that folder, so activation
+creates the usual Global links (`~/.agents/skills/<name>`, plus `.claude/skills` when the
+folders are separate) recorded in `managedLinks`, and turning off removes only those links.
+Nothing is prepared, copied or downloaded. `pack/save` refuses a project member that has a
+Global copy of its own (stored, a real folder, or another link) or that another pack takes
+from a different source, so one name always resolves to one folder. Global writes that would
+follow the link into the project are refused with the project named: invocation, description,
+edit, individual on/off, and update (`skills update -g` with the name selected; an update of
+everything leaves them out, including without a library and with a Global receipt for the
+same name). Global `restoreInvocations` skips them, and Global deletion is refused because
+the entry is a link. Project-scope operations are unchanged and are the only way to change
+these folders. A member whose folder or project is missing makes the pack not ready; `state`
+returns `packMembersMissing` (pack ID to `{name, reason}`), and `doctor` reports it for a pack
+that is on. Manifest export refuses project sources. Project rename rewrites the source;
+moving the folder is refused while such a pack is on, and removing the project is refused
+while any pack takes skills from it.
 
 A pack that is on can be edited. It stays on, added skills are exposed in each enabled
 target, dropped skills lose only AFK-owned links, and a failure restores the previous pack.

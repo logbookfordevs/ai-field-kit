@@ -5,7 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { emptySettings, skillName, type Settings, type SettingsStore } from "./settings.js";
+import { emptySettings, projectOf, skillName, type Settings, type SettingsStore } from "./settings.js";
 import { SettingsStore as Store } from "./settings.js";
 import { globalLockPath, SkillLibrary } from "./skills.js";
 import { setInvocation } from "./invocation.js";
@@ -39,6 +39,10 @@ async function digest(path: string): Promise<string> {
 
 export async function updateSkills(store: SettingsStore, settings: Settings, scope: string, progress: (value: UpdateProgress) => void, runner: UpdateRunner = run, signal?: AbortSignal, selectedNames?: string[]): Promise<UpdateProgress> {
   if (selectedNames && (!selectedNames.length || !selectedNames.every(skillName) || new Set(selectedNames).size !== selectedNames.length)) throw new Error("Select unique skill names.");
+  for (const name of scope === "Global" ? selectedNames ?? [] : []) {
+    const project = projectOf(settings, name);
+    if (project !== undefined) throw new Error(`${name} comes from the ${project} project through a pack. Update it there: afk skills update -p "${project}".`);
+  }
   if (scope === "Global" && await new Library(store.home).exists()) return updateLibraryScope(store, settings, progress, runner, signal, selectedNames);
   return updateInstalledSkills(store, settings, scope, progress, runner, signal, selectedNames);
 }
@@ -101,7 +105,9 @@ async function updateInstalledSkills(store: SettingsStore, settings: Settings, s
     if (!receiptText) throw new Error("Skills CLI has no update receipt for this scope. Install tracked skills through Skills CLI first.");
     const stagedReceipt = scope === "Global" ? join(home, ".agents/.skill-lock.json") : join(project, "skills-lock.json");
     const inventory = await library.inventory(settings, scope);
-    const entries = selectedNames ? inventory.filter(entry => selectedNames.includes(entry.name)) : inventory.filter(entry => !toolOwned.has(entry.name));
+    // Global links to a project's own skill folders; only that project's update replaces them.
+    const linkedFromProject = (name: string): boolean => scope === "Global" && projectOf(settings, name) !== undefined;
+    const entries = (selectedNames ? inventory.filter(entry => selectedNames.includes(entry.name)) : inventory.filter(entry => !toolOwned.has(entry.name))).filter(entry => !linkedFromProject(entry.name));
     if (selectedNames && entries.length !== selectedNames.length) throw new Error("A selected skill is missing from this scope.");
     for (const name of selectedNames ?? []) if (toolOwned.has(name)) throw new Error(`${name} is managed by ${toolOwned.get(name)}. Update it from Tools.`);
     const originalReceipt = JSON.parse(receiptText) as { skills: Record<string, unknown> };

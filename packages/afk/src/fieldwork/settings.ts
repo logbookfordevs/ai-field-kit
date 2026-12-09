@@ -84,6 +84,29 @@ export const LOCAL_PROFILE_SOURCE = "Local skill selection";
 /** Names the saved copy of uploaded skills in Core and pack definitions, which have no repository to point at. */
 export const UPLOADED_SOURCE = "Uploaded skill";
 
+/** A pack source naming a configured project: the pack links Global to that project's own skill folders instead of storing copies. */
+export const PROJECT_SOURCE_PREFIX = "Project: ";
+
+export function sourceProject(source: string): string | undefined {
+  return source.startsWith(PROJECT_SOURCE_PREFIX) ? source.slice(PROJECT_SOURCE_PREFIX.length) : undefined;
+}
+
+/** The project a pack takes this skill from, when any pack lists it under a project source. */
+export function projectOf(settings: Pick<Settings, "profiles">, name: string): string | undefined {
+  for (const profile of settings.profiles) {
+    for (const group of profileGroups(profile)) {
+      const project = sourceProject(group.source);
+      if (project !== undefined && group.skills.includes(name)) return project;
+    }
+  }
+  return undefined;
+}
+
+/** Why Global refuses to change a skill it links from a project: the write would follow the link into that project's repository. */
+export function projectMemberRefusal(name: string, project: string, change: string): string {
+  return `${name} comes from the ${project} project through a pack, so Global can't ${change}: the change would land in that project's files. Change it in the project instead, with scope "${project}".`;
+}
+
 export function profileGroups(profile: Pick<Profile, "source" | "skills" | "groups">): ProfileGroup[] {
   return profile.groups ?? [{ source: profile.source, skills: profile.skills }];
 }

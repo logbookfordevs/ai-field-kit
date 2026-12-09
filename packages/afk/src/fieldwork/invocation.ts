@@ -3,7 +3,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import { parseDocument } from "yaml";
 import type { InvocationChoice } from "./library.js";
 import { SkillLibrary } from "./skills.js";
-import type { Settings, SettingsStore } from "./settings.js";
+import { projectMemberRefusal, projectOf, type Settings, type SettingsStore } from "./settings.js";
 
 async function readOptional(path: string): Promise<string | null> {
   try { return await readFile(path, "utf8"); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
@@ -79,6 +79,8 @@ export async function writeInvocationChoice(path: string, mode: "Manual only" | 
 export async function setInvocation(store: SettingsStore, settings: Settings, name: string, scope: string, mode: string): Promise<void> {
   if (!["", "Manual only", "Automatic allowed"].includes(mode)) throw new Error("Choose a supported invocation mode.");
   if (scope !== "Global") return setProjectInvocation(store, settings, name, scope, mode);
+  const project = projectOf(settings, name);
+  if (project !== undefined) throw new Error(projectMemberRefusal(name, project, "change its invocation"));
   const stored = new SkillLibrary(store).library;
   const storage = scope === "Global" ? await stored.storage(name) : undefined;
   if (storage !== "library" && storage !== "pack") return changeInvocation(store, settings, name, scope, mode);
@@ -187,6 +189,7 @@ export async function restoreInvocations(store: SettingsStore, settings: Setting
     const [preferenceScope, name] = key.split("|");
     const entry = entries.find(candidate => candidate.name === name);
     if (preferenceScope !== scope || !entry?.available) continue;
+    if (scope === "Global" && projectOf(settings, entry.name) !== undefined) continue;
     if (entry.invocation.claude === mode && entry.invocation.codex === mode) continue;
     try { await setInvocation(store, settings, entry.name, scope, mode); result.restored.push(entry.name); }
     catch (error) { result.failed.push({ name: entry.name, error: error instanceof Error ? error.message : "Unknown error." }); }

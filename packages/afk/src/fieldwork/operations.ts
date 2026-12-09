@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { runCommand as run, type CommandResult } from "./command-runner.js";
-import { containsControl, DISCOVERY_AGENTS, DISCOVERY_WINDOWS, isProfileGroup, LOCAL_PROFILE_SOURCE, profileGroups, SettingsStore, UPLOADED_SOURCE, validateSettings, skillName, type Profile, type ProfileGroup, type Settings } from "./settings.js";
+import { containsControl, DISCOVERY_AGENTS, DISCOVERY_WINDOWS, isProfileGroup, LOCAL_PROFILE_SOURCE, PROJECT_SOURCE_PREFIX, profileGroups, projectOf, sourceProject, SettingsStore, UPLOADED_SOURCE, validateSettings, skillName, type Profile, type ProfileGroup, type Settings } from "./settings.js";
 import { restoreInvocations, setInvocation } from "./invocation.js";
 import { restoreDescriptions, saveProjectDescription } from "./project-description.js";
 import { openSkillEditor, saveSkillDescription, saveSkillEdit, type UpdatesChoice } from "./skill-editor.js";
@@ -96,7 +96,7 @@ export async function runTool(command: string, args: string[], cwd: string, sign
 const TOOL_OUTPUT_LIMIT = 100_000;
 
 function hasNoRepository(source: string): boolean {
-  return source === LOCAL_PROFILE_SOURCE || source === UPLOADED_SOURCE;
+  return source === LOCAL_PROFILE_SOURCE || source === UPLOADED_SOURCE || sourceProject(source) !== undefined;
 }
 
 const UPLOADED_MANIFEST = "includes uploaded skills. They are saved in your library and have no repository to publish, so this can't be exported as a manifest.";
@@ -143,13 +143,28 @@ export class FieldworkOperations {
     for (const group of groups) {
       const absent: string[] = [];
       for (const name of group.skills) {
-        try { await this.library.locate(settings, name); continue; } catch { /* A missing member needs preparation. */ }
+        try { await this.library.locateMember(settings, name, group.source); continue; } catch (error) { if (sourceProject(group.source) !== undefined) throw error; }
         if (hasNoRepository(group.source)) throw new Error(`Restore this local skill before adding it: ${name}. It has no repository source.`);
         absent.push(name);
       }
       if (absent.length) downloads.push({ group, absent });
     }
     if (downloads.length) await this.downloadPackSkills(settings, pack, downloads);
+  }
+
+  /** A project-source member is linked from Global, so no other Global copy or pack source may claim the same name. */
+  private async checkProjectMembers(settings: Settings, id: string, groups: ProfileGroup[]): Promise<void> {
+    const others = settings.profiles.filter(profile => profile.id !== id);
+    for (const group of groups) {
+      const project = sourceProject(group.source);
+      for (const name of group.skills) {
+        const rival = others.flatMap(profile => profileGroups(profile).map(other => ({ profile, other }))).find(({ other }) => other.skills.includes(name) && other.source !== group.source && (project !== undefined || sourceProject(other.source) !== undefined));
+        if (rival) throw new Error(`${name} is also in the ${rival.profile.name} pack from ${rival.other.source}. A skill linked from a project can come from only one place.`);
+        if (project === undefined) continue;
+        const copy = await this.library.globalCopy(settings, name, await this.library.projectFolder(settings, project, name));
+        if (copy) throw new Error(`${name} already has a Global copy at ${copy}. A pack links a project skill only when Global has none of its own: leave ${name} out of the ${project} group, or delete the Global copy first.`);
+      }
+    }
   }
 
   // Off, swap, on: activation owns links by name, so reusing it preserves every other owner of a skill.
@@ -381,6 +396,8 @@ export class FieldworkOperations {
     const groups = profileGroups(pack);
     if (groups.some(group => group.source === UPLOADED_SOURCE)) throw new Error(`${pack.name} ${UPLOADED_MANIFEST}`);
     if (groups.some(group => group.source === LOCAL_PROFILE_SOURCE)) throw new Error("This pack uses skills from this machine, which have no repository to publish.");
+    const project = groups.map(group => sourceProject(group.source)).find(name => name !== undefined);
+    if (project !== undefined) throw new Error(`${pack.name} links to the ${project} project's own skill folders, which stay on this machine and have no repository to publish.`);
     return validateStack({ version: 1, id: pack.id.replace(/^stack-/, ""), name: pack.name, ...(pack.description ? { description: pack.description } : {}), sources: groups.map(group => ({ name: pack.sourceNames?.[group.source] ?? label(group.source), source: group.source, skills: group.skills })) });
   }
 
@@ -686,12 +703,16 @@ export class FieldworkOperations {
         nestedInventories[scope] = await library.nested(settings, scope);
         if (scope !== "Global") skillSharing[scope] = await sharingState(store, settings, scope);
       }
+      const packMembersMissing: Record<string, { name: string; reason: string }[]> = {};
       for (const profile of settings.profiles) {
-        if (!profile.ready) continue;
-        try { for (const name of profile.skills) await library.locate(settings, name); }
-        catch { profile.ready = false; }
+        const missing: { name: string; reason: string }[] = [];
+        for (const name of profile.skills) {
+          try { await library.locate(settings, name); }
+          catch (error) { missing.push({ name, reason: error instanceof Error ? error.message : "Not found." }); }
+        }
+        if (missing.length) { profile.ready = false; packMembersMissing[profile.id] = missing; }
       }
-      return { settings, migration: { required: settings.version === 1 }, kit: kitStatus(settings, inventories.Global ?? []), settingsPath: store.path, home: store.home, inventories, nestedInventories, skillSharing, projectStatuses, projectMigration: this.projectMigration, toolRuns };
+      return { settings, packMembersMissing, migration: { required: settings.version === 1 }, kit: kitStatus(settings, inventories.Global ?? []), settingsPath: store.path, home: store.home, inventories, nestedInventories, skillSharing, projectStatuses, projectMigration: this.projectMigration, toolRuns };
     }
     if (operation === "rules/save") {
       return await rules.saveFiles(data.files as RulesFile[], typeof data.expectedHash === "string" ? data.expectedHash : undefined);
@@ -781,15 +802,16 @@ export class FieldworkOperations {
       });
       if (typeof data.description === "string" && !data.description.trim()) delete pack.description;
       const memberGroups = profileGroups(pack);
+      await this.checkProjectMembers(settings, id, memberGroups);
       for (const group of memberGroups) {
-        if (hasNoRepository(group.source)) { for (const member of group.skills) await library.locate(settings, member); }
+        if (hasNoRepository(group.source)) { for (const member of group.skills) await library.locateMember(settings, member, group.source); }
         else if (data.prepare === true) {
           const prepared = await preparation.directory(group.source);
           await library.storePrepared(settings, prepared, group.skills, group.source, await preparation.skillPaths(group.source));
         }
       }
       let ready = true;
-      for (const member of pack.skills) { try { await library.locate(settings, member); } catch { ready = false; } }
+      for (const group of memberGroups) for (const member of group.skills) { try { await library.locateMember(settings, member, group.source); } catch { ready = false; } }
       pack.ready = ready;
       await this.replacePack(settings, pack, memberGroups);
       return { ok: true, id };
@@ -810,6 +832,8 @@ export class FieldworkOperations {
         settings.managedLinks = Object.fromEntries(Object.entries(settings.managedLinks).filter(([path]) => !path.startsWith(root + "/") && !path.startsWith(aliasRoot + "/")));
       }
       if (previous && previous.path !== data.path && settings.profiles.some(p => p.enabled.includes(previous.name))) throw new Error("Disable profiles before changing this project's folder.");
+      const linking = previous ? settings.profiles.find(p => p.enabled.length && profileGroups(p).some(group => sourceProject(group.source) === previous.name)) : undefined;
+      if (previous && linking && previous.path !== data.path) throw new Error(`Turn off the ${linking.name} pack before changing this project's folder; its Global links point into it.`);
       if (previous && previous.path !== data.path) {
         const root = library.root(settings, previous.name);
         if (settings.independentSkills[previous.name]?.length || Object.keys(settings.managedLinks).some(path => path.startsWith(root + "/") || path.startsWith(resolve(root, "../../.claude/skills") + "/"))) throw new Error("Disable this project's managed individual skills before changing its folder.");
@@ -825,6 +849,12 @@ export class FieldworkOperations {
         }
         for (const key of Object.keys(settings.descriptions)) {
           if (key.startsWith(previous.name + "|")) { settings.descriptions[String(data.name) + key.slice(previous.name.length)] = settings.descriptions[key]!; delete settings.descriptions[key]; }
+        }
+        const from = PROJECT_SOURCE_PREFIX + previous.name, to = PROJECT_SOURCE_PREFIX + String(data.name);
+        for (const profile of from === to ? [] : settings.profiles) {
+          if (profile.source === from) profile.source = to;
+          for (const group of profile.groups ?? []) if (group.source === from) group.source = to;
+          if (profile.sourceNames?.[from] !== undefined) { profile.sourceNames[to] = profile.sourceNames[from]!; delete profile.sourceNames[from]; }
         }
         previous.name = data.name; previous.path = data.path;
       } else settings.projects.push({ name: data.name, path: data.path });
@@ -845,6 +875,8 @@ export class FieldworkOperations {
       }
       const owned = Object.keys(settings.managedLinks).some(path => path.startsWith(root + "/") || path.startsWith(resolve(root, "../../.claude/skills") + "/"));
       if (settings.profiles.some(profile => profile.enabled.includes(project.name)) || settings.independentSkills[project.name]?.length || owned) throw new Error("Disable this project's profiles and managed individual skills before removing its definition.");
+      const linking = settings.profiles.find(profile => profileGroups(profile).some(group => sourceProject(group.source) === project.name));
+      if (linking) throw new Error(`The ${linking.name} pack takes skills from this project. Remove them from that pack before removing the project.`);
       settings.projects = settings.projects.filter(project => project.name !== data.name);
       settings.preferences = Object.fromEntries(Object.entries(settings.preferences).filter(([key]) => !key.startsWith(String(data.name) + "|")));
       settings.descriptions = Object.fromEntries(Object.entries(settings.descriptions).filter(([key]) => !key.startsWith(String(data.name) + "|")));
@@ -864,7 +896,7 @@ export class FieldworkOperations {
         if (!profile) throw new Error("Pack not found.");
         const missing: string[] = [];
         for (const name of profile.skills) {
-          try { await library.locate(settings, name); } catch { missing.push(name); }
+          try { await library.locate(settings, name); } catch (error) { if (projectOf(settings, name) !== undefined) throw error; missing.push(name); }
         }
         const downloads = profileGroups(profile).map(group => ({ group, absent: group.skills.filter(name => missing.includes(name)) })).filter(item => item.absent.length);
         for (const { group, absent } of downloads) if (hasNoRepository(group.source)) throw new Error(`Restore these local skill files before enabling: ${absent.join(", ")}. They have no repository source.`);

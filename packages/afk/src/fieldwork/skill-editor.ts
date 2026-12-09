@@ -8,7 +8,7 @@ export type { DescriptionState };
 import { isRepositorySource } from "./kit.js";
 import { type InvocationChoice, type Storage } from "./library.js";
 import { SkillLibrary } from "./skills.js";
-import type { Settings, SettingsStore } from "./settings.js";
+import { projectMemberRefusal, projectOf, type Settings, type SettingsStore } from "./settings.js";
 
 const MAX_BYTES = 500_000;
 const MAX_FILES = 200;
@@ -127,6 +127,8 @@ async function locate(store: SettingsStore, settings: Settings, name: string): P
   const updates: UpdatesState = storage === "library" && isRepositorySource(record?.source) ? record?.updates ?? "ask" : "none";
   const base = storage ? skills.library.storagePath(name, storage) : entry.path;
   const common = { base, ...(storage ? { storage } : {}), invocation, ...(source ? { source } : {}), updates };
+  const project = storage ? undefined : projectOf(settings, name);
+  if (project !== undefined) return { ...common, readOnly: projectMemberRefusal(name, project, "edit it or its description") };
   if (entry.tool) return { ...common, readOnly: `${entry.tool} installs and updates this skill, so edits would be overwritten. Change it in the tool's own repository.` };
   if (storage === "pack") return { ...common, readOnly: "A pack downloads this skill again when it is turned on, so edits would be lost. Add the skill to your library to edit it." };
   if (!storage) return { ...common, readOnly: "AFK does not keep this skill yet. Add it to your library or keep it on this machine to edit it." };

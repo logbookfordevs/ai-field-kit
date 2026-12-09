@@ -117,6 +117,22 @@ afk packs disable "My pack"
 `afk profiles` still works as an alias. Names match without case sensitivity; duplicate
 names need the pack ID.
 
+### A pack from a project's own skills
+
+A pack can take skills from a configured project instead of a repository, with the source
+`Project: <project name>`. Turning it on links Global to the project's own skill folders,
+so every project can use them, and nothing is downloaded or copied. The project stays their
+only home: update them with `afk skills update -p "<project>"`, and change their invocation
+or description with that project as the scope. Changes show through the links at once.
+Global won't change, update, or turn on or off one of these skills alone, because the change
+would land in the project's files. Turning the pack off removes only the links.
+
+A member must be a real folder in the project, not a link, and must not also have a Global
+copy or come from another source in another pack. On a machine without the project's folder
+the pack is not ready, and `afk manage state` (`packMembersMissing`) and `afk doctor` say
+why. Such a pack can't be exported as a manifest. Renaming the project carries the pack
+along; remove the project's skills from the pack before removing the project.
+
 ## Installing
 
 **Add something new** (on Overview or Sources), or `afk add <repository>`, is one place to install
