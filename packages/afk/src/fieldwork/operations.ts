@@ -10,7 +10,8 @@ import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { runCommand as run, type CommandResult } from "./command-runner.js";
 import { containsControl, DISCOVERY_AGENTS, DISCOVERY_WINDOWS, isProfileGroup, LOCAL_PROFILE_SOURCE, profileGroups, SettingsStore, UPLOADED_SOURCE, validateSettings, skillName, type Profile, type ProfileGroup, type Settings } from "./settings.js";
-import { setInvocation } from "./invocation.js";
+import { restoreInvocations, setInvocation } from "./invocation.js";
+import { restoreDescriptions, saveProjectDescription } from "./project-description.js";
 import { openSkillEditor, saveSkillDescription, saveSkillEdit, type UpdatesChoice } from "./skill-editor.js";
 import { adoptSkill, type AdoptDestination } from "./adopt.js";
 import { trackToolRun } from "./tool-run.js";
@@ -45,7 +46,7 @@ function validateInput(operation: Operation, data: Record<string, unknown>): voi
     "kit/install-preview": ["source"], "kit/install-read": ["source", "name"], "kit/install": ["source", "to"], "kit/upload-install": ["upload", "to"],
     activation: ["id", "scope"], "project/save": ["name", "path"],
     invocation: ["name", "scope"], "skill/toggle": ["name", "scope"], "skill/adopt": ["name", "to"], "skill/resolve-duplicate": ["name", "scope", "keep"],
-    "skills/update": ["scope"], "skills/delete-preview": ["scope"], "skills/bulk": ["scope", "action"],
+    "skills/update": ["scope"], "skills/reapply": ["scope"], "skills/delete-preview": ["scope"], "skills/bulk": ["scope", "action"],
     "skills-sharing/state": ["scope"], "skills-sharing/set": ["scope"],
     "skill/delete-preview": ["name", "scope"], "skill/delete": ["name", "scope"],
     "skill/availability": ["name", "scope"], "skill/read": ["name", "scope"], "skill/editor": ["name"], "skill/edit": ["name", "file"], "skill/description": ["name"],
@@ -57,7 +58,7 @@ function validateInput(operation: Operation, data: Record<string, unknown>): voi
   };
   const optionalText: Partial<Record<Operation, string[]>> = {
     "pack/save": ["id", "name", "source", "description"], "kit/drop": ["from"], "kit/add": ["source"], "kit/install": ["packName", "scope", "agent"], "kit/upload-preview": ["archive", "name", "folder"], "kit/upload-install": ["packName"], "project/save": ["previous"],
-    "skill/read": ["file", "folder"], "skill/editor": ["file"], "skill/edit": ["updates"], "skill/description": ["description"], "rules/save": ["expectedHash"], folders: ["path"], "agent-folders/add": ["project"],
+    "skill/read": ["file", "folder"], "skill/editor": ["file"], "skill/edit": ["updates"], "skill/description": ["description", "scope"], "rules/save": ["expectedHash"], folders: ["path"], "agent-folders/add": ["project"],
   };
   for (const key of requiredText[operation] ?? []) {
     if (typeof data[key] !== "string" || !data[key].trim()) throw new Error(`Provide ${key} as a nonempty string.`);
@@ -740,6 +741,7 @@ export class FieldworkOperations {
       const definitions = (profiles: typeof settings.profiles): string => JSON.stringify(profiles.map(({ ready: _ready, ...profile }) => profile));
       if (definitions(updated.profiles) !== definitions(settings.profiles) || JSON.stringify(updated.managedLinks) !== JSON.stringify(settings.managedLinks)) throw new Error("Pack changes must use pack operations.");
       if (JSON.stringify(updated.preferences) !== JSON.stringify(settings.preferences)) throw new Error("Invocation changes must use the invocation operation.");
+      if (JSON.stringify(updated.descriptions) !== JSON.stringify(settings.descriptions)) throw new Error("Description changes must use the skill/description operation.");
       if (updated.configurationId !== settings.configurationId) throw new Error("Configuration identity cannot be edited.");
       updated.profiles = settings.profiles;
       updated.independentSkills = settings.independentSkills;
@@ -821,6 +823,9 @@ export class FieldworkOperations {
         for (const key of Object.keys(settings.preferences)) {
           if (key.startsWith(previous.name + "|")) { settings.preferences[String(data.name) + key.slice(previous.name.length)] = settings.preferences[key]!; delete settings.preferences[key]; }
         }
+        for (const key of Object.keys(settings.descriptions)) {
+          if (key.startsWith(previous.name + "|")) { settings.descriptions[String(data.name) + key.slice(previous.name.length)] = settings.descriptions[key]!; delete settings.descriptions[key]; }
+        }
         previous.name = data.name; previous.path = data.path;
       } else settings.projects.push({ name: data.name, path: data.path });
       await store.save(settings);
@@ -842,6 +847,7 @@ export class FieldworkOperations {
       if (settings.profiles.some(profile => profile.enabled.includes(project.name)) || settings.independentSkills[project.name]?.length || owned) throw new Error("Disable this project's profiles and managed individual skills before removing its definition.");
       settings.projects = settings.projects.filter(project => project.name !== data.name);
       settings.preferences = Object.fromEntries(Object.entries(settings.preferences).filter(([key]) => !key.startsWith(String(data.name) + "|")));
+      settings.descriptions = Object.fromEntries(Object.entries(settings.descriptions).filter(([key]) => !key.startsWith(String(data.name) + "|")));
       delete settings.independentSkills[String(data.name)];
       await store.save(settings); return { ok: true };
     }
@@ -965,7 +971,19 @@ export class FieldworkOperations {
       return { path, files, file, content: await readFile(target, "utf8") };
     }
     if (operation === "skill/editor") return await openSkillEditor(store, settings, String(data.name), typeof data.file === "string" ? data.file : undefined);
-    if (operation === "skill/description") return await saveSkillDescription(store, settings, { name: String(data.name), ...(typeof data.description === "string" ? { description: data.description } : {}), ...(data.reset === true ? { reset: true } : {}) });
+    if (operation === "skill/description") {
+      const scope = typeof data.scope === "string" ? data.scope : "Global";
+      const edit = { name: String(data.name), ...(typeof data.description === "string" ? { description: data.description } : {}), ...(data.reset === true ? { reset: true } : {}) };
+      if (scope === "Global") return await saveSkillDescription(store, settings, edit);
+      if (!settings.projects.some(project => project.name === scope)) throw new Error("Choose a configured project.");
+      return await saveProjectDescription(store, settings, { ...edit, scope });
+    }
+    if (operation === "skills/reapply") {
+      const scope = String(data.scope);
+      if (scope !== "Global" && !settings.projects.some(project => project.name === scope)) throw new Error("Choose a configured project.");
+      const invocations = await restoreInvocations(store, settings, scope);
+      return { invocations, descriptions: await restoreDescriptions(store, await store.read(), scope) };
+    }
     if (operation === "skill/edit") return await saveSkillEdit(store, settings, { name: String(data.name), file: String(data.file), content: String(data.content), ...(data.updates ? { updates: data.updates as UpdatesChoice } : {}) });
     if (operation === "pack/read") { return { content: await library.readGroup(settings, String(data.id)) }; }
     if (operation === "tool/state") return { tools: settings.tools, runs: toolRuns, home: store.home };

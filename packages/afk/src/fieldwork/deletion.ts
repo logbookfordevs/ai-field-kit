@@ -174,6 +174,7 @@ export async function deleteSkill(store: SettingsStore, settings: Settings, name
     for (const profile of next.profiles) if (profile.skills.includes(name)) profile.ready = false;
   }
   delete next.preferences[`${scope}|${name}`];
+  delete next.descriptions[`${scope}|${name}`];
   next.independentSkills[scope] = (next.independentSkills[scope] ?? []).filter(member => member !== name);
   const removedAddresses = await Promise.all([preview.path, ...preview.links.map(link => link.path), ...preview.copies.map(copy => copy.path)].map(entryAddress));
   for (const receipt of Object.keys(next.managedLinks)) {

@@ -176,6 +176,12 @@ until you choose **Keep mine** or **Use the repository's**. If something outside
 rewrites `SKILL.md`, the editor offers to put yours back. `afk manage skill/description`
 does the same headlessly.
 
+A project's skills can have your own description too, from the CLI: `afk manage
+skill/description` with the project as `scope`. AFK keeps it in this machine's settings, so only
+`SKILL.md` changes in the project, and puts it back after AFK updates or installs skills in that
+project. After running Skills CLI yourself in the project, `afk manage skills/reapply` with
+the project's `scope` puts your descriptions and invocation choices back.
+
 ## Try later
 
 Try later holds repository bookmarks (`favoriteSources`). A bookmark can select specific

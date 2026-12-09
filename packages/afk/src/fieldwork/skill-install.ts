@@ -6,6 +6,7 @@ import { mkdir } from "node:fs/promises";
 import { containsControl, skillName, type Settings, type SettingsStore } from "./settings.js";
 import { adoptInstalled } from "./duplicates.js";
 import { restoreInvocations } from "./invocation.js";
+import { restoreDescriptions } from "./project-description.js";
 import { SkillLibrary } from "./skills.js";
 import { Library } from "./library.js";
 import { readStaged, storeSkills, type StagedSkill, type StoreOptions } from "./library-install.js";
@@ -72,9 +73,12 @@ export async function installSkills(store: SettingsStore, settings: Settings, so
       const restored = await restoreInvocations(store, settings, scope);
       if (restored.restored.length) append(`\nRestored your invocation choice for ${restored.restored.join(", ")}.\n`);
       for (const failure of restored.failed) append(`\nCould not restore your invocation choice for ${failure.name}: ${failure.error}\n`);
+      const described = await restoreDescriptions(store, await store.read(), scope);
+      if (described.restored.length) append(`\nRestored your description for ${described.restored.join(", ")}.\n`);
+      for (const failure of described.failed) append(`\nCould not restore your description for ${failure.name}: ${failure.error}\n`);
     } catch (error) {
       signal?.throwIfAborted();
-      append(`\nCould not restore your invocation choices: ${error instanceof Error ? error.message : "Unknown error."}\n`);
+      append(`\nCould not restore your invocation choices and descriptions: ${error instanceof Error ? error.message : "Unknown error."}\n`);
     }
   } catch (error) {
     if (signal?.aborted) state.cancelled = true;

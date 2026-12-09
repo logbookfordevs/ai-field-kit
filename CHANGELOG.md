@@ -11,6 +11,11 @@ This changelog tracks meaningful updates by version and date.
 
 ## Next Release
 
+### Added
+
+- **Your own description for a project skill.** `afk manage skill/description` takes a project `scope`. The description is kept in this machine's settings, so only `SKILL.md` changes in the project, and AFK puts it back after updating or installing that project's skills, flagging a new description from the repository as it does for stored skills.
+- **`afk manage skills/reapply`** puts a scope's saved invocation choices and project descriptions back after Skills CLI ran outside AFK.
+
 ### Fixed
 
 - **Update works for skills Skills CLI installed in place,** such as `afk-cli` kept on this machine, instead of failing with “missing from this scope”. Update all now includes them too.

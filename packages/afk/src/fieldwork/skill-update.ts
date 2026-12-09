@@ -9,7 +9,7 @@ import { emptySettings, skillName, type Settings, type SettingsStore } from "./s
 import { SettingsStore as Store } from "./settings.js";
 import { globalLockPath, SkillLibrary } from "./skills.js";
 import { setInvocation } from "./invocation.js";
-import { applyPin, readPin } from "./skill-description.js";
+import { applyPin, applyPinText, isSamePin, readPin, type DescriptionPin } from "./skill-description.js";
 import { Library } from "./library.js";
 import { readLock, stagedLockPath, storeSkills, type StagedSkill } from "./library-install.js";
 import { originOf, UNVERIFIED_REVISION, type SkillOrigin } from "./skill-origin.js";
@@ -124,13 +124,20 @@ async function updateInstalledSkills(store: SettingsStore, settings: Settings, s
     if (code !== 0) { state.code = code; state.phase = "Update failed; original skills unchanged"; return finished(); }
     state.phase = "Checking and applying updates"; report();
     const changed = [];
+    const learned = new Map<string, DescriptionPin>();
     const stagedStore = new Store(home, join(temporary, "settings.json"));
     const stagedSettings = emptySettings();
     if (scope !== "Global") stagedSettings.projects.push({ name: scope, path: project });
     for (const snapshot of snapshots) {
       if (await optional(join(snapshot.staged, "SKILL.md")) === null) throw new Error(`Updated source removed ${snapshot.entry.name}. Original skills preserved; review upstream removal manually.`);
-      const pin = await readPin(snapshot.path);
-      if (pin) await applyPin(snapshot.staged, pin);
+      const key = `${scope}|${snapshot.entry.name}`, projectPin = scope === "Global" ? undefined : settings.descriptions[key];
+      if (projectPin) {
+        const next = await applyPinText(snapshot.staged, projectPin);
+        if (!isSamePin(projectPin, next)) learned.set(key, next);
+      } else {
+        const pin = await readPin(snapshot.path);
+        if (pin) await applyPin(snapshot.staged, pin);
+      }
       if (await digest(snapshot.staged) === snapshot.before) continue;
       await rm(join(snapshot.staged, ".afk-invocation-original.json"), { force: true });
       const mode = settings.preferences[`${scope}|${snapshot.entry.name}`] || (snapshot.entry.invocationInherited ? settings.preferences[`Global|${snapshot.entry.name}`] : undefined);
@@ -158,6 +165,8 @@ async function updateInstalledSkills(store: SettingsStore, settings: Settings, s
     const updatedReceipt = JSON.parse(await readFile(stagedReceipt, "utf8")) as { skills: Record<string, unknown> };
     await writeFile(receipt, JSON.stringify({ ...originalReceipt, skills: { ...originalReceipt.skills, ...updatedReceipt.skills } }, null, 2) + "\n", { mode: 0o600 });
     committed = true;
+    // What the update taught about upstream descriptions is kept even when the rest of the skill was unchanged.
+    if (learned.size) { for (const [key, pin] of learned) settings.descriptions[key] = pin; await store.save(settings); }
     state.updated = changed.length; state.code = 0; state.phase = "Updated; availability preserved";
     for (const backup of backups) await rm(backup.backup, { recursive: true, force: true }).catch(() => undefined);
     backups.length = 0;

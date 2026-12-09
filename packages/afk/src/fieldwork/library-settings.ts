@@ -57,6 +57,7 @@ export async function readLibrarySettings(home: string): Promise<Settings> {
     kit: { core: general.core },
     machineOnly: [],
     preferences: {},
+    descriptions: {},
     managedLinks: {},
     independentSkills: {},
     ...(general.agentRules ? { agentRules: { destinations: general.agentRules.destinations, receipts: {} } } : {}),

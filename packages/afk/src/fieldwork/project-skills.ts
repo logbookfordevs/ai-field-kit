@@ -2,6 +2,7 @@ import { lstat, mkdir, readdir, readFile, readlink, rename, rm, rmdir, writeFile
 import { dirname, join, resolve, sep } from "node:path";
 import { moveAside, type AsideMove } from "./aside.js";
 import { restoreInvocations } from "./invocation.js";
+import { restoreDescriptions } from "./project-description.js";
 import { restoreInvocationFields, type InvocationBackup } from "./invocation-fields.js";
 import { sameSkillFiles, SkillLibrary } from "./skills.js";
 import type { Settings, SettingsStore } from "./settings.js";
@@ -110,14 +111,17 @@ export async function migrateProject(store: SettingsStore, settings: Settings, s
     backups.push(backupPath); changed = true;
   }
 
-  for (const key of Object.keys(settings.preferences)) {
-    if (!key.startsWith(scope + "|") || await entryType(join(root, key.slice(scope.length + 1))) !== "missing") continue;
-    delete settings.preferences[key]; changed = true;
+  for (const saved of [settings.preferences, settings.descriptions]) {
+    for (const key of Object.keys(saved)) {
+      if (!key.startsWith(scope + "|") || await entryType(join(root, key.slice(scope.length + 1))) !== "missing") continue;
+      delete saved[key]; changed = true;
+    }
   }
 
   if (!changed) return { migrated: false, kept, movedAside };
   await store.save(settings);
   for (const backup of backups) await rm(backup, { force: true });
   await restoreInvocations(store, settings, scope);
+  await restoreDescriptions(store, settings, scope);
   return { migrated: true, kept, movedAside };
 }

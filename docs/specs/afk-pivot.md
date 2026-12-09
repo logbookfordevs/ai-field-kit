@@ -163,7 +163,19 @@ the recorded upstream one brings a new upstream description: it is recorded and 
 comparison reads a pinned copy with its upstream description, so a fresh install of the same
 files is identical. Editing the description inside `SKILL.md` moves the pin. Reset restores the
 upstream description and removes the pin. A `SKILL.md` rewritten outside AFK is reported as
-`drifted`. Project skills and direct Skills CLI writes through a link are not covered.
+`drifted`. Direct Skills CLI writes through a link are not covered.
+
+A project skill can carry the user's own description too: `skill/description` with a project
+`scope`. A project's files belong to the project and Skills CLI empties a skill's folder when it
+installs, so the pin is not kept beside the skill: it lives in machine-local settings
+(`descriptions`, keyed `project|skill`, like invocation `preferences`), and only `SKILL.md`
+changes in the project. The pin follows the paths that carry project invocation choices: the
+staged copy of `skills/update` for the project, an AFK install into the project, and project
+migration. A Skills CLI run outside AFK is not seen; `skills/reapply` with the project scope
+puts the saved invocation choices and descriptions back afterwards. The same `upstreamChanged`
+and reset rules apply. Project rename carries the pins, and deleting the skill or removing the
+project forgets them. Writes refuse links between the project and `SKILL.md`, as project
+invocation does.
 
 Update skills runs `afk skills update -g` or `afk skills update -p <project>` through
 shared operations. Skills CLI updates tracked installations in an isolated home

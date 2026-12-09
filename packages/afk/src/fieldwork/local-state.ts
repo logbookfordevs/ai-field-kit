@@ -9,6 +9,7 @@ export interface LocalState {
   projects?: Settings["projects"];
   profiles: Record<string, { definition: string; enabled: string[]; ready: boolean }>;
   preferences: Settings["preferences"];
+  descriptions?: Settings["descriptions"];
   managedLinks: Settings["managedLinks"];
   independentSkills: Settings["independentSkills"];
   machineOnly?: string[];
@@ -27,6 +28,7 @@ export function localState(settings: Settings, home: string): LocalState {
     projects: settings.projects,
     profiles: Object.fromEntries(settings.profiles.map(profile => [profile.id, { definition: definition(profile), enabled: profile.enabled, ready: profile.ready }])),
     preferences: settings.preferences,
+    descriptions: settings.descriptions,
     managedLinks: settings.managedLinks,
     independentSkills: settings.independentSkills,
     machineOnly: settings.machineOnly ?? [],
@@ -35,7 +37,7 @@ export function localState(settings: Settings, home: string): LocalState {
 }
 
 export function portableSettings(settings: Settings): Record<string, unknown> {
-  const { preferences: _preferences, managedLinks: _links, independentSkills: _skills, machineOnly: _machineOnly, ...portable } = structuredClone(settings);
+  const { preferences: _preferences, descriptions: _descriptions, managedLinks: _links, independentSkills: _skills, machineOnly: _machineOnly, ...portable } = structuredClone(settings);
   return {
     ...portable,
     profiles: portable.profiles.map(({ enabled: _enabled, ready: _ready, ...profile }) => profile),
@@ -54,6 +56,7 @@ export function applyLocalState(settings: Settings, state: LocalState | undefine
   settings.managedLinks = state?.managedLinks ?? {};
   settings.independentSkills = state?.independentSkills ?? {};
   settings.preferences = state?.preferences ?? {};
+  settings.descriptions = state?.descriptions ?? {};
   settings.machineOnly = state?.machineOnly ?? [];
   if (settings.agentRules) settings.agentRules.receipts = state?.ruleReceipts ?? {};
   return settings;

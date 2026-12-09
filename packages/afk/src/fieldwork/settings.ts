@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { applyLocalState, localState, portableSettings, verifiedLegacyState, type LocalState } from "./local-state.js";
 import { Library } from "./library.js";
+import { isPin, type DescriptionPin } from "./skill-description.js";
 import { librarySettingsActive, planLibrarySettings, readLibrarySettings, recordedInvocations } from "./library-settings.js";
 
 export interface SavedSkill {
@@ -132,6 +133,8 @@ export interface Settings {
   kit?: Kit;
   machineOnly: string[];
   preferences: Record<string, string>;
+  /** Machine-local descriptions of your own for project skills, keyed by project|skill; Global skills keep theirs beside the stored copy. */
+  descriptions: Record<string, DescriptionPin>;
   managedLinks: Record<string, string>;
   independentSkills: Record<string, string[]>;
   agentRules?: AgentRulesSettings | undefined;
@@ -141,7 +144,7 @@ export interface Settings {
 }
 
 export function emptySettings(): Settings {
-  return { version: SETTINGS_VERSION, profiles: [], projects: [], tools: [], favoriteSources: [], kit: { core: [] }, machineOnly: [], preferences: {}, managedLinks: {}, independentSkills: {} };
+  return { version: SETTINGS_VERSION, profiles: [], projects: [], tools: [], favoriteSources: [], kit: { core: [] }, machineOnly: [], preferences: {}, descriptions: {}, managedLinks: {}, independentSkills: {} };
 }
 
 export function expandPath(path: string, home = homedir()): string {
@@ -204,6 +207,7 @@ export function validateSettings(value: unknown): Settings {
     }
   }
   data.preferences ??= {};
+  data.descriptions ??= {};
   data.managedLinks ??= {};
   data.independentSkills ??= {};
   data.machineOnly ??= [];
@@ -244,6 +248,8 @@ export function validateSettings(value: unknown): Settings {
   }
   const preferences = data.preferences;
   if (!preferences || typeof preferences !== "object" || Array.isArray(preferences) || !Object.entries(preferences).every(([key, mode]) => key.includes("|") && ["Manual only", "Automatic allowed"].includes(String(mode)))) throw new Error("Invalid invocation preferences.");
+  const descriptions = data.descriptions;
+  if (!descriptions || typeof descriptions !== "object" || Array.isArray(descriptions) || !Object.entries(descriptions).every(([key, pin]) => key.indexOf("|") > 0 && !key.startsWith("Global|") && skillName(key.slice(key.indexOf("|") + 1)) && isPin(pin))) throw new Error("Invalid project skill descriptions.");
   const links = data.managedLinks;
   if (!links || typeof links !== "object" || Array.isArray(links) || !Object.entries(links).every(([path, target]) => nonempty(path) && nonempty(target))) throw new Error("Invalid managed link receipts.");
   const independent = data.independentSkills;
@@ -299,7 +305,7 @@ export class SettingsStore {
       try {
         const raw = JSON.parse(await readFile(this.localPath(settings.configurationId), "utf8")) as LocalState;
         if (raw.version !== 1 || !raw.profiles || typeof raw.profiles !== "object" || Array.isArray(raw.profiles) || !Object.values(raw.profiles).every(profile => profile && typeof profile.definition === "string" && Array.isArray(profile.enabled) && profile.enabled.every(scope => typeof scope === "string") && typeof profile.ready === "boolean")) throw new Error("Invalid machine-local profile state.");
-        validateSettings({ ...settings, preferences: raw.preferences, managedLinks: raw.managedLinks, independentSkills: raw.independentSkills, agentRules: { destinations: [], receipts: raw.ruleReceipts } });
+        validateSettings({ ...settings, preferences: raw.preferences, descriptions: raw.descriptions, managedLinks: raw.managedLinks, independentSkills: raw.independentSkills, agentRules: { destinations: [], receipts: raw.ruleReceipts } });
         if (raw.projectPaths !== undefined && (!raw.projectPaths || typeof raw.projectPaths !== "object" || Array.isArray(raw.projectPaths) || !Object.values(raw.projectPaths).every(path => typeof path === "string"))) throw new Error("Invalid machine-local project paths.");
         state = raw;
       } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }

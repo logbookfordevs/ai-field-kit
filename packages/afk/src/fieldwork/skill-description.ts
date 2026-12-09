@@ -23,6 +23,24 @@ function frontmatter(skill: string): { document: Document; body: string } | unde
   return { document, body: skill.slice(match[0].length) };
 }
 
+/** The description agents read, and whether it is the user's own, kept through updates. */
+export interface DescriptionState {
+  current: string | null;
+  /** The user's own description; absent while the skill uses the repository's. */
+  pinned?: string;
+  /** The repository's description, when the user pinned their own. */
+  upstream?: string | null;
+  /** An update brought a new upstream description since the user last saved theirs. */
+  upstreamChanged?: boolean;
+  /** SKILL.md no longer carries the pinned description, for example after an update outside AFK. */
+  drifted?: boolean;
+}
+
+export function descriptionState(current: string | null, pin: DescriptionPin | undefined): DescriptionState {
+  if (!pin) return { current };
+  return { current, pinned: pin.description, upstream: pin.upstream, ...(pin.upstreamChanged ? { upstreamChanged: true } : {}), ...(current !== pin.description ? { drifted: true } : {}) };
+}
+
 export function descriptionOf(skill: string): string | null {
   const value = frontmatter(skill)?.document.get("description");
   return typeof value === "string" ? value : null;
@@ -35,6 +53,25 @@ export function withDescription(skill: string, description: string | null): stri
   if (description === null) parsed.document.delete("description");
   else parsed.document.set("description", description);
   return `---\n${parsed.document.toString({ lineWidth: 0 })}---\n${parsed.body}`;
+}
+
+const UNREADABLE = "SKILL.md must start with valid YAML frontmatter between --- lines.";
+
+/** SKILL.md with the user's description, and the pin to keep: upstream is what the file says, unless it already carries the user's last description. */
+export function pinnedText(skill: string, previous: DescriptionPin | undefined, description: string): { skill: string; pin: DescriptionPin } {
+  const current = descriptionOf(skill);
+  const upstream = previous && current === previous.description ? previous.upstream : current;
+  const pinned = withDescription(skill, description);
+  if (pinned === undefined) throw new Error(UNREADABLE);
+  return { skill: pinned, pin: { description, upstream } };
+}
+
+/** SKILL.md with the repository's description back, unless something other than the user's description replaced it since. */
+export function resetText(skill: string, pin: DescriptionPin): string {
+  const current = descriptionOf(skill);
+  const restored = withDescription(skill, current === pin.description ? pin.upstream : current);
+  if (restored === undefined) throw new Error(UNREADABLE);
+  return restored;
 }
 
 export function checkDescription(description: unknown): string {
@@ -62,25 +99,34 @@ export async function removePin(folder: string): Promise<void> {
 }
 
 /**
- * Puts the user's description into a copy that may hold the repository's files, such as an update or a reinstall.
+ * The user's description put into SKILL.md text that may hold the repository's, and the pin updated with what that text says about upstream.
  * A description that is neither the user's nor the last upstream one is a new upstream description, kept and flagged for review.
- * Files already matching are left byte for byte, so an unchanged skill still compares equal.
+ * `skill` is undefined when the text already carries the user's description, so an unchanged skill still compares equal byte for byte.
  */
-export async function applyPin(folder: string, pin: DescriptionPin): Promise<void> {
-  const path = join(folder, "SKILL.md");
-  const skill = await readFile(path, "utf8");
+export function reconcilePin(skill: string, pin: DescriptionPin, folder: string): { skill?: string; pin: DescriptionPin } {
   const current = descriptionOf(skill);
-  let next = pin;
-  if (current !== pin.description && current !== pin.upstream) next = { description: pin.description, upstream: current, upstreamChanged: true };
-  if (current !== pin.description) {
-    const pinned = withDescription(skill, pin.description);
-    if (pinned === undefined) throw new Error(`${folder} has SKILL.md frontmatter AFK can't read, so your description wasn't put back.`);
-    await writeFile(path, pinned);
-  }
+  const next = current !== pin.description && current !== pin.upstream ? { description: pin.description, upstream: current, upstreamChanged: true as const } : pin;
+  if (current === pin.description) return { pin: next };
+  const pinned = withDescription(skill, pin.description);
+  if (pinned === undefined) throw new Error(`${folder} has SKILL.md frontmatter AFK can't read, so your description wasn't put back.`);
+  return { skill: pinned, pin: next };
+}
+
+/** Puts the user's description into a stored copy, such as an update or a reinstall, keeping the pin beside it. */
+export async function applyPin(folder: string, pin: DescriptionPin): Promise<void> {
+  const next = await applyPinText(folder, pin);
   if (!isSamePin(await readPin(folder), next)) await writePin(folder, next);
 }
 
-function isSamePin(first: DescriptionPin | undefined, second: DescriptionPin): boolean {
+/** Puts the user's description into SKILL.md only, for a project copy whose pin AFK keeps outside the project; returns the pin to keep. */
+export async function applyPinText(folder: string, pin: DescriptionPin): Promise<DescriptionPin> {
+  const path = join(folder, "SKILL.md");
+  const result = reconcilePin(await readFile(path, "utf8"), pin, folder);
+  if (result.skill !== undefined) await writeFile(path, result.skill);
+  return result.pin;
+}
+
+export function isSamePin(first: DescriptionPin | undefined, second: DescriptionPin): boolean {
   return first !== undefined && first.description === second.description && first.upstream === second.upstream && first.upstreamChanged === second.upstreamChanged;
 }
 
@@ -90,4 +136,11 @@ export function comparableSkill(skill: string, pin: DescriptionPin | undefined):
   const current = descriptionOf(skill);
   if (current !== pin.description && current !== pin.upstream) return skill;
   return withDescription(skill, pin.upstream) ?? skill;
+}
+
+export function isPin(value: unknown): value is DescriptionPin {
+  const pin = value as Partial<DescriptionPin> | null;
+  return Boolean(pin) && typeof pin === "object" && typeof pin!.description === "string" && pin!.description.trim().length > 0 && pin!.description.length <= MAX_DESCRIPTION
+    && (pin!.upstream === null || typeof pin!.upstream === "string") && (pin!.upstreamChanged === undefined || pin!.upstreamChanged === true)
+    && Object.keys(pin!).every(key => ["description", "upstream", "upstreamChanged"].includes(key));
 }
