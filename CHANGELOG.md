@@ -11,6 +11,8 @@ This changelog tracks meaningful updates by version and date.
 
 ## Next Release
 
+## v2.2.6 - 2026-12-09
+
 ### Added
 
 - **Write your own description for a stored skill and keep getting its updates.** The skill editor's Description section saves a description that AFK puts back after every update, reinstall or adopted reinstall, while the skill's instructions, references and scripts keep updating. A new description from the repository is shown until you keep yours or switch to it. Use it to shorten long descriptions so skills can stay automatic.
