@@ -110,6 +110,21 @@ describe("a pack from a project's own skills", () => {
     expect(await fingerprint(join(project(), ".agents/skills"))).toBe(before);
   });
 
+  it("turns one member on or off alone through AFK's own Global link, leaving the project alone", async () => {
+    await save();
+    const before = await fingerprint(join(project(), ".agents/skills"));
+
+    await run("skill/toggle", { name: "kami", scope: "Global" });
+    expect(await realpath(live("kami"))).toBe(await realpath(own("kami")));
+    expect((await store.read()).independentSkills.Global).toEqual(["kami"]);
+
+    await run("skill/toggle", { name: "kami", scope: "Global" });
+    await expect(lstat(live("kami"))).rejects.toThrow();
+    await expect(lstat(claude("kami"))).rejects.toThrow();
+    expect((await store.read()).independentSkills.Global).toEqual([]);
+    expect(await fingerprint(join(project(), ".agents/skills"))).toBe(before);
+  });
+
   it("skips its members when Global invocation choices are reapplied", async () => {
     const { id } = await save();
     await turn(id, true);

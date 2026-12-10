@@ -458,7 +458,7 @@ export class SkillLibrary {
   async toggle(settings: Settings, name: string, scope: string): Promise<void> {
     if (settings.profiles.some(p => p.enabled.includes(scope) && p.skills.includes(name))) throw new Error("Turn the owning packs off first.");
     const project = scope === "Global" ? projectOf(settings, name) : undefined;
-    if (project !== undefined) throw new Error(`${name} comes from the ${project} project through a pack. Turn that pack on or off instead.`);
+    if (project !== undefined) return this.toggleProjectLink(settings, name, project);
     if (scope === "Global" && toolOwner(settings, name)) return this.toolSkills.toggle(settings, name);
     if (scope === "Global" && await this.library.storage(name)) return this.toggleStored(settings, name);
     const root = this.root(settings, scope);
@@ -530,6 +530,45 @@ export class SkillLibrary {
       if (removesAlias) await symlink(ownedTarget!, alias, "dir");
       for (const path of movedLinks) { await rm(path); await symlink(active, path, "dir"); }
       settings.managedLinks = originalLinks;
+      throw error;
+    }
+  }
+
+  // A skill linked from a project is on while AFK's own Global links to its folder exist; nothing in the project moves.
+  private async toggleProjectLink(settings: Settings, name: string, project: string): Promise<void> {
+    const root = this.root(settings, "Global"), active = join(root, name), alias = join(root, "../../.claude/skills", name);
+    const shared = await sharedDiscoveryFolder(root);
+    const originalLinks = { ...settings.managedLinks }, originalIndividuals = [...(settings.independentSkills.Global ?? [])];
+    if (await lstat(active).catch(() => undefined)) {
+      if (originalLinks[active] === undefined || !(await lstat(active)).isSymbolicLink()) throw new Error(`${active} is not a link AFK made, so AFK left it alone. ${name} comes from the ${project} project.`);
+      const removesAlias = !shared && originalLinks[alias] === originalLinks[active] && (await lstat(alias).catch(() => undefined))?.isSymbolicLink() === true;
+      await rm(active);
+      if (removesAlias) await rm(alias);
+      delete settings.managedLinks[active];
+      if (removesAlias) delete settings.managedLinks[alias];
+      settings.independentSkills.Global = originalIndividuals.filter(member => member !== name);
+      try { await this.store.save(settings); }
+      catch (error) {
+        settings.managedLinks = originalLinks; settings.independentSkills.Global = originalIndividuals;
+        await symlink(originalLinks[active]!, active, "dir");
+        if (removesAlias) await symlink(originalLinks[alias]!, alias, "dir");
+        throw error;
+      }
+      return;
+    }
+    const target = await this.projectFolder(settings, project, name);
+    const addsAlias = !shared && !(await lstat(alias).catch(() => undefined));
+    await mkdir(root, { recursive: true });
+    await symlink(target, active, "dir");
+    try {
+      if (addsAlias) { await mkdir(resolve(alias, ".."), { recursive: true }); await symlink(target, alias, "dir"); settings.managedLinks[alias] = target; }
+      settings.managedLinks[active] = target;
+      settings.independentSkills.Global = [...new Set([...originalIndividuals, name])];
+      await this.store.save(settings);
+    } catch (error) {
+      await rm(active, { force: true });
+      if (addsAlias) await rm(alias, { force: true });
+      settings.managedLinks = originalLinks; settings.independentSkills.Global = originalIndividuals;
       throw error;
     }
   }

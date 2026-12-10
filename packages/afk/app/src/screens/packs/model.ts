@@ -2,6 +2,11 @@ import type { PackState, Profile, ProfileGroup, SkillEntry } from "@/screens/pac
 import { shortSource, UPLOADED_SOURCE } from "@/text/format";
 
 const LOCAL_SOURCE = "Local skill selection";
+const PROJECT_PREFIX = "Project: ";
+
+function projectOf(source: string): string | undefined {
+  return source.startsWith(PROJECT_PREFIX) ? source.slice(PROJECT_PREFIX.length) : undefined;
+}
 
 export const GLOBAL = "Global";
 
@@ -9,15 +14,24 @@ export interface Member {
   name: string;
   /** Where the skill comes from, in words. */
   origin: string;
-  /** Downloaded to this machine. */
+  /** Ready to link: downloaded, or present in the project it comes from. */
   here: boolean;
+  /** The configured project whose own folder this member links to; it never downloads. */
+  project?: string;
+  /** Why a project member can't be found on this machine. */
+  missing?: string;
 }
 
 export interface PackView {
   profile: Profile;
   members: Member[];
   hereCount: number;
+  /** Members that download when the pack turns on. */
   awayCount: number;
+  /** Project members whose folders are missing here; the pack can't turn on until they are back. */
+  missingCount: number;
+  /** Projects the pack links members from. */
+  projects: string[];
   /** Scopes the pack is on in; Global is the one the switch controls. */
   scopes: string[];
   on: boolean;
@@ -31,6 +45,8 @@ export function groupsOf(profile: Pick<Profile, "source" | "skills" | "groups">)
 
 export function originLabel(profile: Pick<Profile, "sourceNames">, source: string): string {
   if (source === LOCAL_SOURCE) return "This machine";
+  const project = projectOf(source);
+  if (project !== undefined) return profile.sourceNames?.[source] ?? project;
   if (source === UPLOADED_SOURCE) return "Uploaded";
   return profile.sourceNames?.[source] ?? shortSource(source);
 }
@@ -39,24 +55,34 @@ function exportBlock(profile: Profile): string | null {
   const sources = groupsOf(profile).map(group => group.source);
   if (sources.includes(UPLOADED_SOURCE)) return "It includes uploaded skills, which have no repository to publish.";
   if (sources.includes(LOCAL_SOURCE)) return "It uses skills from this machine, which have no repository to publish.";
+  const project = sources.map(projectOf).find(name => name !== undefined);
+  if (project !== undefined) return `It links to the ${project} project's own skills, which have no repository to publish.`;
   return null;
 }
 
-export function viewPack(profile: Profile, inventory: readonly SkillEntry[]): PackView {
+export function viewPack(profile: Profile, inventory: readonly SkillEntry[], missing: readonly { name: string; reason: string }[] = []): PackView {
   const installed = new Set(inventory.map(entry => entry.name));
-  const members = groupsOf(profile).flatMap(group =>
-    group.skills.map(name => ({ name, origin: originLabel(profile, group.source), here: installed.has(name) })),
-  );
+  const reasons = new Map(missing.map(item => [item.name, item.reason]));
+  const members: Member[] = groupsOf(profile).flatMap(group => {
+    const project = projectOf(group.source), origin = originLabel(profile, group.source);
+    return group.skills.map(name => {
+      if (project === undefined) return { name, origin, here: installed.has(name) };
+      const reason = reasons.get(name);
+      return { name, origin, here: reason === undefined, project, ...(reason !== undefined ? { missing: reason } : {}) };
+    });
+  });
   const hereCount = members.filter(member => member.here).length;
+  const missingCount = members.filter(member => member.missing !== undefined).length;
   return {
-    profile, members, hereCount, awayCount: members.length - hereCount,
+    profile, members, hereCount, awayCount: members.length - hereCount - missingCount, missingCount,
+    projects: [...new Set(members.flatMap(member => member.project ?? []))],
     scopes: profile.enabled, on: profile.enabled.includes(GLOBAL), exportBlock: exportBlock(profile),
   };
 }
 
 export function viewPacks(state: PackState): PackView[] {
   const inventory = state.inventories[GLOBAL] ?? [];
-  return state.settings.profiles.map(profile => viewPack(profile, inventory));
+  return state.settings.profiles.map(profile => viewPack(profile, inventory, state.packMembersMissing?.[profile.id]));
 }
 
 export interface Candidate {

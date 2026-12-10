@@ -153,6 +153,31 @@ function saveHandlers(profiles = [pack("p1", "Writing", ["kami", "outline"], { d
   return { state: () => packState(profiles, library), "skills/install-state": () => null, "pack/save": () => ({ ok: true, id: "new" }) };
 }
 
+it("shows a pack from a project as linked from it, with nothing to download", async () => {
+  const studio = pack("p3", "Studio", ["animate", "brag"], { source: "Project: Creative Room" });
+  renderPacks({ state: () => packState([studio], []), "skills/install-state": () => null });
+
+  const item = (await screen.findByRole("heading", { name: "Studio" })).closest("li")!;
+  expect(within(item).getByText("2 skills · all from Creative Room")).toBeInTheDocument();
+  expect(within(item).getByText("Off. Turning it on links 2 skills.")).toBeInTheDocument();
+  await userEvent.click(within(item).getByRole("button", { name: "Show members" }));
+  expect(within(item).queryByText("not downloaded yet")).not.toBeInTheDocument();
+  expect(within(item).getByText(/Skills from Creative Room stay in that project/)).toBeInTheDocument();
+  expect(within(item).getByRole("switch", { name: "Studio" })).toBeEnabled();
+});
+
+it("won't turn on a project pack while a member's folder is missing, and says which", async () => {
+  const studio = pack("p3", "Studio", ["animate", "brag"], { source: "Project: Creative Room" });
+  const missing = { p3: [{ name: "brag", reason: "brag comes from the Creative Room project, but /cr/.agents/skills/brag is missing on this machine." }] };
+  renderPacks({ state: () => ({ ...packState([studio], []), packMembersMissing: missing }), "skills/install-state": () => null });
+
+  const item = (await screen.findByRole("heading", { name: "Studio" })).closest("li")!;
+  expect(within(item).getByText(/1 skill from Creative Room is missing on this machine, so it can't turn on yet/)).toBeInTheDocument();
+  expect(within(item).getByRole("switch", { name: "Studio" })).toBeDisabled();
+  await userEvent.click(within(item).getByRole("button", { name: "Show members" }));
+  expect(within(item).getByText("missing on this machine")).toBeInTheDocument();
+});
+
 it("creates a pack from a name and chosen skills, keeping each skill with its own source", async () => {
   const { client } = renderPacks(saveHandlers());
   await screen.findByRole("heading", { name: "Writing" });
