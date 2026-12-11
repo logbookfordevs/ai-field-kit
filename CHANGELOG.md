@@ -11,6 +11,8 @@ This changelog tracks meaningful updates by version and date.
 
 ## Next Release
 
+## v2.2.7 - 2026-12-11
+
 ### Added
 
 - **Your own description for a project skill.** `afk manage skill/description` takes a project `scope`. The description is kept in this machine's settings, so only `SKILL.md` changes in the project, and AFK puts it back after updating or installing that project's skills, flagging a new description from the repository as it does for stored skills.
