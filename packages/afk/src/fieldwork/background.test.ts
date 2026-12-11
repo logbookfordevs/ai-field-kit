@@ -80,11 +80,12 @@ describe("background instance verification", () => {
     const directory = await home();
     const blocker = createServer();
     const blocked = await new Promise<boolean>(accept => { blocker.once("error", () => accept(false)); blocker.listen(DEFAULT_PORT, "127.0.0.1", () => accept(true)); });
-    if (blocked) cleanup.push(() => new Promise(accept => blocker.close(accept)));
+    // Another test file can hold the default port and free it at any moment, so only a port this test holds proves the fallback.
+    if (!blocked) return;
+    cleanup.push(() => new Promise(accept => blocker.close(accept)));
     const fallback = await startFieldwork(new SettingsStore(directory));
     cleanup.push(fallback.close);
     expect(new URL(fallback.url).port).not.toBe(String(DEFAULT_PORT));
-    if (!blocked) return;
     await new Promise(accept => blocker.close(accept));
     cleanup.pop();
     const stable = await startFieldwork(new SettingsStore(directory));
