@@ -179,6 +179,7 @@ export function assertNothingLost(before: Settings, after: Settings): void {
   if (!same(after.projects, before.projects)) fail("your projects");
   if (!same(after.agentRules, before.agentRules)) fail("your agent rules");
   if (!same(after.preferences, before.preferences)) fail("your invocation preferences");
+  if (!same(after.descriptions, before.descriptions)) fail("your project skill descriptions");
   if (!same(after.managedLinks, before.managedLinks)) fail("your link ownership");
   if (!same(after.independentSkills, before.independentSkills)) fail("your individually enabled skills");
   const withoutProvides = (tools: Tool[]): unknown[] => tools.map(({ provides: _provides, ...tool }) => tool);

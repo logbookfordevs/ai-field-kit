@@ -65,7 +65,27 @@ selected skill names, readiness, and enabled targets, plus either one source ref
 and `skills` lists every member in order). Each skill comes from exactly one source.
 Optional `description`, `origin` and `sourceNames` are display metadata and are not part of
 the definition hash that ties machine-local activation to a pack. Create a pack from a
-repository, existing Global skills, or a pasted or fetched manifest.
+repository, existing Global skills, a configured project's own skills, or a pasted or fetched
+manifest.
+
+A group whose source is `Project: <configured project name>` resolves each member to that
+project's `.agents/skills/<name>`, which must be a real folder with `SKILL.md`, never a link.
+`locate` resolves a Global name listed under a project source to that folder, so activation
+creates the usual Global links (`~/.agents/skills/<name>`, plus `.claude/skills` when the
+folders are separate) recorded in `managedLinks`, and turning off removes only those links.
+Nothing is prepared, copied or downloaded. `pack/save` refuses a project member that has a
+Global copy of its own (stored, a real folder, or another link) or that another pack takes
+from a different source, so one name always resolves to one folder. Global writes that would
+follow the link into the project are refused with the project named: invocation, description,
+edit, individual on/off, and update (`skills update -g` with the name selected; an update of
+everything leaves them out, including without a library and with a Global receipt for the
+same name). Global `restoreInvocations` skips them, and Global deletion is refused because
+the entry is a link. Project-scope operations are unchanged and are the only way to change
+these folders. A member whose folder or project is missing makes the pack not ready; `state`
+returns `packMembersMissing` (pack ID to `{name, reason}`), and `doctor` reports it for a pack
+that is on. Manifest export refuses project sources. Project rename rewrites the source;
+moving the folder is refused while such a pack is on, and removing the project is refused
+while any pack takes skills from it.
 
 A pack that is on can be edited. It stays on, added skills are exposed in each enabled
 target, dropped skills lose only AFK-owned links, and a failure restores the previous pack.
@@ -163,7 +183,19 @@ the recorded upstream one brings a new upstream description: it is recorded and 
 comparison reads a pinned copy with its upstream description, so a fresh install of the same
 files is identical. Editing the description inside `SKILL.md` moves the pin. Reset restores the
 upstream description and removes the pin. A `SKILL.md` rewritten outside AFK is reported as
-`drifted`. Project skills and direct Skills CLI writes through a link are not covered.
+`drifted`. Direct Skills CLI writes through a link are not covered.
+
+A project skill can carry the user's own description too: `skill/description` with a project
+`scope`. A project's files belong to the project and Skills CLI empties a skill's folder when it
+installs, so the pin is not kept beside the skill: it lives in machine-local settings
+(`descriptions`, keyed `project|skill`, like invocation `preferences`), and only `SKILL.md`
+changes in the project. The pin follows the paths that carry project invocation choices: the
+staged copy of `skills/update` for the project, an AFK install into the project, and project
+migration. A Skills CLI run outside AFK is not seen; `skills/reapply` with the project scope
+puts the saved invocation choices and descriptions back afterwards. The same `upstreamChanged`
+and reset rules apply. Project rename carries the pins, and deleting the skill or removing the
+project forgets them. Writes refuse links between the project and `SKILL.md`, as project
+invocation does.
 
 Update skills runs `afk skills update -g` or `afk skills update -p <project>` through
 shared operations. Skills CLI updates tracked installations in an isolated home

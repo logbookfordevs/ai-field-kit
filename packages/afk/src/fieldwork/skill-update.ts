@@ -5,11 +5,11 @@ import { createHash, randomUUID } from "node:crypto";
 import { cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { emptySettings, skillName, type Settings, type SettingsStore } from "./settings.js";
+import { emptySettings, projectOf, skillName, type Settings, type SettingsStore } from "./settings.js";
 import { SettingsStore as Store } from "./settings.js";
 import { globalLockPath, SkillLibrary } from "./skills.js";
 import { setInvocation } from "./invocation.js";
-import { applyPin, readPin } from "./skill-description.js";
+import { applyPin, applyPinText, isSamePin, readPin, type DescriptionPin } from "./skill-description.js";
 import { Library } from "./library.js";
 import { readLock, stagedLockPath, storeSkills, type StagedSkill } from "./library-install.js";
 import { originOf, UNVERIFIED_REVISION, type SkillOrigin } from "./skill-origin.js";
@@ -39,6 +39,10 @@ async function digest(path: string): Promise<string> {
 
 export async function updateSkills(store: SettingsStore, settings: Settings, scope: string, progress: (value: UpdateProgress) => void, runner: UpdateRunner = run, signal?: AbortSignal, selectedNames?: string[]): Promise<UpdateProgress> {
   if (selectedNames && (!selectedNames.length || !selectedNames.every(skillName) || new Set(selectedNames).size !== selectedNames.length)) throw new Error("Select unique skill names.");
+  for (const name of scope === "Global" ? selectedNames ?? [] : []) {
+    const project = projectOf(settings, name);
+    if (project !== undefined) throw new Error(`${name} comes from the ${project} project through a pack. Update it there: afk skills update -p "${project}".`);
+  }
   if (scope === "Global" && await new Library(store.home).exists()) return updateLibraryScope(store, settings, progress, runner, signal, selectedNames);
   return updateInstalledSkills(store, settings, scope, progress, runner, signal, selectedNames);
 }
@@ -101,7 +105,9 @@ async function updateInstalledSkills(store: SettingsStore, settings: Settings, s
     if (!receiptText) throw new Error("Skills CLI has no update receipt for this scope. Install tracked skills through Skills CLI first.");
     const stagedReceipt = scope === "Global" ? join(home, ".agents/.skill-lock.json") : join(project, "skills-lock.json");
     const inventory = await library.inventory(settings, scope);
-    const entries = selectedNames ? inventory.filter(entry => selectedNames.includes(entry.name)) : inventory.filter(entry => !toolOwned.has(entry.name));
+    // Global links to a project's own skill folders; only that project's update replaces them.
+    const linkedFromProject = (name: string): boolean => scope === "Global" && projectOf(settings, name) !== undefined;
+    const entries = (selectedNames ? inventory.filter(entry => selectedNames.includes(entry.name)) : inventory.filter(entry => !toolOwned.has(entry.name))).filter(entry => !linkedFromProject(entry.name));
     if (selectedNames && entries.length !== selectedNames.length) throw new Error("A selected skill is missing from this scope.");
     for (const name of selectedNames ?? []) if (toolOwned.has(name)) throw new Error(`${name} is managed by ${toolOwned.get(name)}. Update it from Tools.`);
     const originalReceipt = JSON.parse(receiptText) as { skills: Record<string, unknown> };
@@ -124,13 +130,20 @@ async function updateInstalledSkills(store: SettingsStore, settings: Settings, s
     if (code !== 0) { state.code = code; state.phase = "Update failed; original skills unchanged"; return finished(); }
     state.phase = "Checking and applying updates"; report();
     const changed = [];
+    const learned = new Map<string, DescriptionPin>();
     const stagedStore = new Store(home, join(temporary, "settings.json"));
     const stagedSettings = emptySettings();
     if (scope !== "Global") stagedSettings.projects.push({ name: scope, path: project });
     for (const snapshot of snapshots) {
       if (await optional(join(snapshot.staged, "SKILL.md")) === null) throw new Error(`Updated source removed ${snapshot.entry.name}. Original skills preserved; review upstream removal manually.`);
-      const pin = await readPin(snapshot.path);
-      if (pin) await applyPin(snapshot.staged, pin);
+      const key = `${scope}|${snapshot.entry.name}`, projectPin = scope === "Global" ? undefined : settings.descriptions[key];
+      if (projectPin) {
+        const next = await applyPinText(snapshot.staged, projectPin);
+        if (!isSamePin(projectPin, next)) learned.set(key, next);
+      } else {
+        const pin = await readPin(snapshot.path);
+        if (pin) await applyPin(snapshot.staged, pin);
+      }
       if (await digest(snapshot.staged) === snapshot.before) continue;
       await rm(join(snapshot.staged, ".afk-invocation-original.json"), { force: true });
       const mode = settings.preferences[`${scope}|${snapshot.entry.name}`] || (snapshot.entry.invocationInherited ? settings.preferences[`Global|${snapshot.entry.name}`] : undefined);
@@ -158,6 +171,8 @@ async function updateInstalledSkills(store: SettingsStore, settings: Settings, s
     const updatedReceipt = JSON.parse(await readFile(stagedReceipt, "utf8")) as { skills: Record<string, unknown> };
     await writeFile(receipt, JSON.stringify({ ...originalReceipt, skills: { ...originalReceipt.skills, ...updatedReceipt.skills } }, null, 2) + "\n", { mode: 0o600 });
     committed = true;
+    // What the update taught about upstream descriptions is kept even when the rest of the skill was unchanged.
+    if (learned.size) { for (const [key, pin] of learned) settings.descriptions[key] = pin; await store.save(settings); }
     state.updated = changed.length; state.code = 0; state.phase = "Updated; availability preserved";
     for (const backup of backups) await rm(backup.backup, { recursive: true, force: true }).catch(() => undefined);
     backups.length = 0;

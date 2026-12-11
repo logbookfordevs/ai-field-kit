@@ -45,6 +45,7 @@ export function appState(overrides: { global?: SkillEntry[]; project?: SkillEntr
       kit: { core: [{ source: "fieldnotes/agent-skills", skills: ["kami", "quill", "north-plan"] }] },
       machineOnly: ["local-notes"],
       preferences: overrides.preferences ?? { "Global|quill": "Manual only" },
+      descriptions: {},
       managedLinks: {},
       independentSkills: { Global: ["kami"] },
     },

@@ -8,6 +8,8 @@ export type { FavoriteSource, Profile, ProfileGroup, SkillEntry, InstallProgress
 export interface PackState {
   settings: { profiles: Profile[]; favoriteSources?: FavoriteSource[] };
   inventories: Record<string, SkillEntry[]>;
+  /** Members that can't be found, by pack ID, with the reason; a project-source member is missing when its folder is. */
+  packMembersMissing?: Record<string, { name: string; reason: string }[]>;
 }
 
 export interface PackManifest {

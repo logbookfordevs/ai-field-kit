@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { dirname, resolve, join, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { expandPath, skillName, type Settings, type SettingsStore } from "./settings.js";
+import { expandPath, PROJECT_SOURCE_PREFIX, projectOf, skillName, sourceProject, type Settings, type SettingsStore } from "./settings.js";
 import { Library, machineRoot, packCacheRoot, type Storage } from "./library.js";
 import { toolOwner } from "./kit.js";
 import { offFolder, ToolSkills } from "./tool-skills.js";
@@ -214,6 +214,8 @@ export class SkillLibrary {
         const source = librarySources[name] ?? preparedSource ?? sources[name] ?? (invocationInherited ? globalSources[name] : undefined);
         const tool = scope === "Global" ? toolOwner(settings, name) : undefined;
         const storage = scope === "Global" ? await this.library.storage(name) : undefined;
+        const project = scope === "Global" && !storage ? projectOf(settings, name) : undefined;
+        if (project !== undefined) return { name, path, source: PROJECT_SOURCE_PREFIX + project, owners, stored: disabled, independent: owners.length === 0, available: !disabled, shared, ...metadata, defaultInvocation, invocationInherited, readOnly: true };
         return { name, path, ...(source ? { source } : {}), ...(storage ? { storage } : {}), ...(stopped.has(name) ? { updatesStopped: true } : {}), owners, stored: disabled, independent: owners.length === 0, available: !disabled, shared, ...metadata, defaultInvocation, invocationInherited, ...(tool ? { tool: tool.name, readOnly: true } : {}) };
       }));
       for (const entry of entries) if (entry) result.push(entry);
@@ -247,6 +249,8 @@ export class SkillLibrary {
 
   async locate(settings: Settings, name: string, scope = "Global"): Promise<string> {
     if (!skillName(name)) throw new Error("Invalid skill name.");
+    const project = scope === "Global" ? projectOf(settings, name) : undefined;
+    if (project !== undefined) return this.projectFolder(settings, project, name);
     const root = this.root(settings, scope);
     const stored = scope === "Global" ? await this.library.location(name) : undefined;
     if (stored) return stored;
@@ -254,6 +258,35 @@ export class SkillLibrary {
       if (await exists(join(directory, "SKILL.md"))) return directory;
     }
     throw new Error(`Skill ${name} is not prepared in ${scope}.`);
+  }
+
+  /** A pack member from a project source: that project's own real folder, never a link, since Global links to it. */
+  async projectFolder(settings: Settings, project: string, name: string): Promise<string> {
+    if (!skillName(name)) throw new Error("Invalid skill name.");
+    if (!settings.projects.some(candidate => candidate.name === project)) throw new Error(`${name} comes from the ${project} project, which is not configured on this machine.`);
+    const path = join(this.root(settings, project), name);
+    const info = await lstat(path).catch(() => undefined);
+    if (!info || !await exists(join(path, "SKILL.md"))) throw new Error(`${name} comes from the ${project} project, but ${path} is missing on this machine.`);
+    if (info.isSymbolicLink()) throw new Error(`${path} is a link. A pack links Global only to ${project}'s own skill folders.`);
+    return path;
+  }
+
+  /** Where a pack member resolves for a group that may not be saved yet. */
+  async locateMember(settings: Settings, name: string, source: string): Promise<string> {
+    const project = sourceProject(source);
+    return project === undefined ? this.locate(settings, name) : this.projectFolder(settings, project, name);
+  }
+
+  /** A Global copy of a skill other than a link to the project folder, which would compete with a project-source pack member. */
+  async globalCopy(settings: Settings, name: string, projectPath: string): Promise<string | undefined> {
+    const stored = await this.library.location(name);
+    if (stored) return stored;
+    const root = this.root(settings, "Global"), target = await realpath(projectPath);
+    for (const path of [join(root, name), join(root, ".disabled", name), join(root, "../../.claude/skills", name), join(offFolder(this.store.home), name)]) {
+      if (!(await lstat(path).catch(() => undefined))) continue;
+      if (await realpath(path).catch(() => undefined) !== target) return path;
+    }
+    return undefined;
   }
 
   // An installer can write a real folder where AFK expects its link, leaving an older stored copy of the same skill behind.
@@ -424,6 +457,8 @@ export class SkillLibrary {
 
   async toggle(settings: Settings, name: string, scope: string): Promise<void> {
     if (settings.profiles.some(p => p.enabled.includes(scope) && p.skills.includes(name))) throw new Error("Turn the owning packs off first.");
+    const project = scope === "Global" ? projectOf(settings, name) : undefined;
+    if (project !== undefined) return this.toggleProjectLink(settings, name, project);
     if (scope === "Global" && toolOwner(settings, name)) return this.toolSkills.toggle(settings, name);
     if (scope === "Global" && await this.library.storage(name)) return this.toggleStored(settings, name);
     const root = this.root(settings, scope);
@@ -495,6 +530,45 @@ export class SkillLibrary {
       if (removesAlias) await symlink(ownedTarget!, alias, "dir");
       for (const path of movedLinks) { await rm(path); await symlink(active, path, "dir"); }
       settings.managedLinks = originalLinks;
+      throw error;
+    }
+  }
+
+  // A skill linked from a project is on while AFK's own Global links to its folder exist; nothing in the project moves.
+  private async toggleProjectLink(settings: Settings, name: string, project: string): Promise<void> {
+    const root = this.root(settings, "Global"), active = join(root, name), alias = join(root, "../../.claude/skills", name);
+    const shared = await sharedDiscoveryFolder(root);
+    const originalLinks = { ...settings.managedLinks }, originalIndividuals = [...(settings.independentSkills.Global ?? [])];
+    if (await lstat(active).catch(() => undefined)) {
+      if (originalLinks[active] === undefined || !(await lstat(active)).isSymbolicLink()) throw new Error(`${active} is not a link AFK made, so AFK left it alone. ${name} comes from the ${project} project.`);
+      const removesAlias = !shared && originalLinks[alias] === originalLinks[active] && (await lstat(alias).catch(() => undefined))?.isSymbolicLink() === true;
+      await rm(active);
+      if (removesAlias) await rm(alias);
+      delete settings.managedLinks[active];
+      if (removesAlias) delete settings.managedLinks[alias];
+      settings.independentSkills.Global = originalIndividuals.filter(member => member !== name);
+      try { await this.store.save(settings); }
+      catch (error) {
+        settings.managedLinks = originalLinks; settings.independentSkills.Global = originalIndividuals;
+        await symlink(originalLinks[active]!, active, "dir");
+        if (removesAlias) await symlink(originalLinks[alias]!, alias, "dir");
+        throw error;
+      }
+      return;
+    }
+    const target = await this.projectFolder(settings, project, name);
+    const addsAlias = !shared && !(await lstat(alias).catch(() => undefined));
+    await mkdir(root, { recursive: true });
+    await symlink(target, active, "dir");
+    try {
+      if (addsAlias) { await mkdir(resolve(alias, ".."), { recursive: true }); await symlink(target, alias, "dir"); settings.managedLinks[alias] = target; }
+      settings.managedLinks[active] = target;
+      settings.independentSkills.Global = [...new Set([...originalIndividuals, name])];
+      await this.store.save(settings);
+    } catch (error) {
+      await rm(active, { force: true });
+      if (addsAlias) await rm(alias, { force: true });
+      settings.managedLinks = originalLinks; settings.independentSkills.Global = originalIndividuals;
       throw error;
     }
   }

@@ -86,6 +86,14 @@ export const settingsSchema = {
       type: "object", readOnly: true, description: "Machine-local native invocation preferences keyed by scope|skill. Use AFK to apply metadata changes.",
       propertyNames: { pattern: "\\|" }, additionalProperties: { type: "string", enum: ["Manual only", "Automatic allowed"] },
     },
+    descriptions: {
+      type: "object", readOnly: true, description: "Machine-local descriptions of your own for project skills, keyed by project|skill and reapplied after updates. Use the skill/description operation to change them.",
+      propertyNames: { pattern: "^[^|]+\\|" },
+      additionalProperties: {
+        type: "object", additionalProperties: false, required: ["description", "upstream"],
+        properties: { description: { type: "string", minLength: 1, maxLength: 1024 }, upstream: { type: ["string", "null"] }, upstreamChanged: { const: true } },
+      },
+    },
     managedLinks: {
       type: "object", readOnly: true, description: "Machine-local ownership receipts: discovery link path to its recorded target. Do not hand-edit or transfer ownership by changing receipts.",
       propertyNames: nonempty, additionalProperties: nonempty,

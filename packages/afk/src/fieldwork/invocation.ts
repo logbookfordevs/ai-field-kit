@@ -3,7 +3,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import { parseDocument } from "yaml";
 import type { InvocationChoice } from "./library.js";
 import { SkillLibrary } from "./skills.js";
-import type { Settings, SettingsStore } from "./settings.js";
+import { projectMemberRefusal, projectOf, type Settings, type SettingsStore } from "./settings.js";
 
 async function readOptional(path: string): Promise<string | null> {
   try { return await readFile(path, "utf8"); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
@@ -17,15 +17,21 @@ function frontmatter(skill: string) {
   return { document, body: skill.slice(match[0].length) };
 }
 
-// A project's files belong to the project, so AFK writes the two native settings in place and keeps no backup beside them.
-async function setProjectInvocation(store: SettingsStore, settings: Settings, name: string, scope: string, mode: string): Promise<void> {
+/** A project skill's folder, refusing any link between the project and the files AFK rewrites, so a write never lands outside the project's own copy. */
+export async function projectSkillFolder(store: SettingsStore, settings: Settings, name: string, scope: string, files: string[], what: string): Promise<string> {
   const root = new SkillLibrary(store).root(settings, scope), path = join(root, name), project = resolve(root, "../..");
-  const guarded = [path, join(path, "SKILL.md"), join(path, "agents"), join(path, "agents/openai.yaml")];
+  const guarded = [path, ...files.map(file => join(path, file))];
   for (let folder = root; folder !== project && folder.startsWith(project + sep); folder = dirname(folder)) guarded.push(folder);
   for (const candidate of guarded) {
     const info = await lstat(candidate).catch(() => undefined);
-    if (info?.isSymbolicLink()) throw new Error(`${candidate} is a link, so AFK won't write ${name}'s Manual/Automatic choice through it. Change it where the link points.`);
+    if (info?.isSymbolicLink()) throw new Error(`${candidate} is a link, so AFK won't write ${name}'s ${what} through it. Change it where the link points.`);
   }
+  return path;
+}
+
+// A project's files belong to the project, so AFK writes the two native settings in place and keeps no backup beside them.
+async function setProjectInvocation(store: SettingsStore, settings: Settings, name: string, scope: string, mode: string): Promise<void> {
+  const path = await projectSkillFolder(store, settings, name, scope, ["SKILL.md", "agents", "agents/openai.yaml"], "Manual/Automatic choice");
   const skill = await readFile(join(path, "SKILL.md"), "utf8");
   const metadata = await readOptional(join(path, "agents/openai.yaml"));
   const parsed = frontmatter(skill);
@@ -73,6 +79,8 @@ export async function writeInvocationChoice(path: string, mode: "Manual only" | 
 export async function setInvocation(store: SettingsStore, settings: Settings, name: string, scope: string, mode: string): Promise<void> {
   if (!["", "Manual only", "Automatic allowed"].includes(mode)) throw new Error("Choose a supported invocation mode.");
   if (scope !== "Global") return setProjectInvocation(store, settings, name, scope, mode);
+  const project = projectOf(settings, name);
+  if (project !== undefined) throw new Error(projectMemberRefusal(name, project, "change its invocation"));
   const stored = new SkillLibrary(store).library;
   const storage = scope === "Global" ? await stored.storage(name) : undefined;
   if (storage !== "library" && storage !== "pack") return changeInvocation(store, settings, name, scope, mode);
@@ -181,6 +189,7 @@ export async function restoreInvocations(store: SettingsStore, settings: Setting
     const [preferenceScope, name] = key.split("|");
     const entry = entries.find(candidate => candidate.name === name);
     if (preferenceScope !== scope || !entry?.available) continue;
+    if (scope === "Global" && projectOf(settings, entry.name) !== undefined) continue;
     if (entry.invocation.claude === mode && entry.invocation.codex === mode) continue;
     try { await setInvocation(store, settings, entry.name, scope, mode); result.restored.push(entry.name); }
     catch (error) { result.failed.push({ name: entry.name, error: error instanceof Error ? error.message : "Unknown error." }); }
