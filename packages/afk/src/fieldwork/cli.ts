@@ -216,6 +216,10 @@ async function run(argv: string[], store: SettingsStore): Promise<number> {
   const library = new SkillLibrary(store);
   if (command === "packs" || command === "profiles") {
     if (!id || extra !== undefined || (action === "use" && target !== undefined)) throw new Error("Provide a pack name or ID and optional scope for enable or disable.");
+    if (action === "use" || action === "enable" || action === "disable") {
+      const operations = new FieldworkOperations(store);
+      try { await operations.run("pack/sync"); } finally { await operations.close(); }
+    }
     const settings = await store.read();
     if (action === "use") { console.log(await library.readGroup(settings, id)); return 0; }
     if (action === "enable" || action === "disable") { await library.activate(settings, id, target ?? "Global", action === "enable"); return 0; }

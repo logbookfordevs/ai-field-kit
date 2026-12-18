@@ -17,6 +17,8 @@ export interface LocalState {
 }
 
 export function definition(profile: Settings["profiles"][number]): string {
+  // A followed pack's members change with the project, so activation stays tied to what it follows rather than to who is in it today.
+  if (profile.follow) return createHash("sha256").update(JSON.stringify([profile.source, "follow"])).digest("hex");
   const parts = profile.groups ? [profile.source, profile.skills, profile.groups] : [profile.source, profile.skills];
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 }

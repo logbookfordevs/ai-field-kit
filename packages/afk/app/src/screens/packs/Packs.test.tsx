@@ -166,6 +166,18 @@ it("shows a pack from a project as linked from it, with nothing to download", as
   expect(within(item).getByRole("switch", { name: "Studio" })).toBeEnabled();
 });
 
+it("shows a pack that follows a project as kept in step with it, with members edited only there", async () => {
+  const studio = pack("p3", "Studio", ["animate", "brag"], { source: "Project: Creative Room", follow: true });
+  const skipped = { p3: [{ name: "watch", reason: "watch already has a Global copy at /home/.agents/skills/watch." }] };
+  renderPacks({ state: () => ({ ...packState([studio], []), packFollowSkipped: skipped }), "skills/install-state": () => null });
+
+  const item = (await screen.findByRole("heading", { name: "Studio" })).closest("li")!;
+  expect(within(item).getByText(/Follows Creative Room/)).toBeInTheDocument();
+  expect(within(item).queryByRole("button", { name: "Edit members" })).not.toBeInTheDocument();
+  await userEvent.click(within(item).getByRole("button", { name: "Show members" }));
+  expect(within(item).getByText(/Left out: watch\. watch already has a Global copy/)).toBeInTheDocument();
+});
+
 it("won't turn on a project pack while a member's folder is missing, and says which", async () => {
   const studio = pack("p3", "Studio", ["animate", "brag"], { source: "Project: Creative Room" });
   const missing = { p3: [{ name: "brag", reason: "brag comes from the Creative Room project, but /cr/.agents/skills/brag is missing on this machine." }] };

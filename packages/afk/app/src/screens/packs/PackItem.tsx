@@ -70,12 +70,13 @@ export function PackItem({ pack, switching, locked, progress, notice, onToggle, 
         </div>
         {profile.description ? <p className="sub">{profile.description}</p> : null}
         <p className="meta">{plural(members.length, "skill")} · {availability(pack)}</p>
+        {pack.follows !== undefined ? <p className="meta">Follows {pack.follows}: skills added to or removed from the project join or leave this pack.</p> : null}
         <div className="pack-links">
         <button type="button" className="text members-toggle" aria-expanded={showMembers} aria-controls={membersId} onClick={() => setShowMembers(shown => !shown)}>
           <Icon name="chev" size="sm" className="chev" />
           {showMembers ? "Hide members" : "Show members"}
         </button>
-        <button type="button" className="text" onClick={onEdit}>Edit members</button>
+        {pack.follows === undefined ? <button type="button" className="text" onClick={onEdit}>Edit members</button> : null}
         </div>
         {showMembers ? (
           <div id={membersId} className="members">
@@ -89,6 +90,7 @@ export function PackItem({ pack, switching, locked, progress, notice, onToggle, 
               ))}
             </ul>
             {awayCount ? <p className="legend">Not downloaded yet: they download when the pack turns on.</p> : null}
+            {pack.skipped.length ? <p className="legend">Left out: {pack.skipped.map(item => item.name).join(", ")}. {pack.skipped[0]!.reason}</p> : null}
             {linksProjects ? <p className="legend">Skills from {joined(projects)} stay in that project. The pack links to its folders, so nothing downloads or copies, and you update or change them from the project.</p> : null}
           </div>
         ) : null}

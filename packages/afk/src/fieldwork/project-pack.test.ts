@@ -194,6 +194,48 @@ describe("a pack from a project's own skills", () => {
   });
 });
 
+describe("a pack that follows a project", () => {
+  beforeEach(() => start(true));
+  const follow = () => run("pack/save", { name: "Studio", source: "Project: Studio", follow: true }) as Promise<{ id: string }>;
+  const members = async (id: string): Promise<string[]> => (await store.read()).profiles.find(profile => profile.id === id)!.skills;
+
+  it("takes every skill the project has and keeps step as skills are added or removed there, staying on", async () => {
+    const { id } = await follow();
+    expect(await members(id)).toEqual(["kami", "quill"]);
+    await turn(id, true);
+
+    await writeOwn("brush");
+    await rm(own("quill"), { recursive: true });
+    await run("state");
+
+    expect(await members(id)).toEqual(["brush", "kami"]);
+    expect((await store.read()).profiles.find(profile => profile.id === id)!.enabled).toEqual(["Global"]);
+    expect(await realpath(live("brush"))).toBe(await realpath(own("brush")));
+    await expect(lstat(live("quill"))).rejects.toThrow();
+    expect(await realpath(live("kami"))).toBe(await realpath(own("kami")));
+  });
+
+  it("leaves out a project skill that Global already has, and says why", async () => {
+    await mkdir(live("quill"), { recursive: true });
+    await writeFile(join(live("quill"), "SKILL.md"), skillText("quill"));
+    const { id } = await follow();
+
+    expect(await members(id)).toEqual(["kami"]);
+    const state = await run("state") as { packFollowSkipped: Record<string, { name: string; reason: string }[]> };
+    expect(state.packFollowSkipped[id]).toEqual([expect.objectContaining({ name: "quill", reason: expect.stringContaining("already has a Global copy") })]);
+  });
+
+  it("takes members only from the project, so hand edits are refused until it stops following", async () => {
+    const { id } = await follow();
+    await expect(run("kit/drop", { name: "kami", from: id })).rejects.toThrow("Add or remove them in the project");
+
+    await run("pack/save", { id, source: "Project: Studio", skills: ["kami"] });
+    await writeOwn("brush");
+    await run("state");
+    expect(await members(id)).toEqual(["kami"]);
+  });
+});
+
 describe("a project-source pack without a library", () => {
   beforeEach(() => start(false));
 

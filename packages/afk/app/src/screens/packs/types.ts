@@ -10,6 +10,8 @@ export interface PackState {
   inventories: Record<string, SkillEntry[]>;
   /** Members that can't be found, by pack ID, with the reason; a project-source member is missing when its folder is. */
   packMembersMissing?: Record<string, { name: string; reason: string }[]>;
+  /** Project skills a following pack leaves out because a Global copy or another pack claims the name, by pack ID. */
+  packFollowSkipped?: Record<string, { name: string; reason: string }[]>;
 }
 
 export interface PackManifest {

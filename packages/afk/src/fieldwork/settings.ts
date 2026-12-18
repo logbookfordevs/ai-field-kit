@@ -54,6 +54,8 @@ export interface Profile {
   source: string;
   skills: string[];
   groups?: ProfileGroup[];
+  /** Members track the project source's own skill folders instead of a saved selection. Single project source only. */
+  follow?: boolean;
   description?: string;
   origin?: string;
   sourceNames?: Record<string, string>;
@@ -260,6 +262,7 @@ export function validateSettings(value: unknown): Settings {
   if (!Array.isArray(data.machineOnly) || !data.machineOnly.every(skillName)) throw new Error("Invalid machine-only skills.");
   if (data.kit !== undefined) validateKit(data.kit);
   for (const profile of profiles) {
+    if (profile.follow !== undefined && (profile.follow !== true || profile.groups !== undefined || sourceProject(profile.source) === undefined)) throw new Error("Only a pack with a single project source can follow it.");
     if (profile.description !== undefined && !nonempty(profile.description)) throw new Error("Pack descriptions must be text without control characters.");
     if (profile.origin !== undefined && !nonempty(profile.origin)) throw new Error("Pack origins must be text without control characters.");
     if (profile.sourceNames !== undefined && (!profile.sourceNames || typeof profile.sourceNames !== "object" || Array.isArray(profile.sourceNames) || !Object.values(profile.sourceNames).every(nonempty))) throw new Error("Pack source names must be text without control characters.");
