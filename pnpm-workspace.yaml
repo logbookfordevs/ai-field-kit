@@ -10,6 +10,8 @@ overrides:
   esbuild: "^0.28.1"
   # GHSA-mrhx-c7xc-m3w5: Zod memory exhaustion on oversized constrained collections.
   zod: "^4.6.6"
+  # GHSA-rfgr-cjwv-66j6: node-semver ReDoS in range parsing, reached through lint tooling.
+  semver@6: "^6.3.2"
 auditConfig:
   ignoreGhsas:
     # GHSA-fc5q-39xc-vjpf: picomatch ReDoS through repeated extglobs. No patched release is published
