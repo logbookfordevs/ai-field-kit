@@ -11,6 +11,14 @@ This changelog tracks meaningful updates by version and date.
 
 ## Next Release
 
+### Added
+
+- **A pack can follow its project.** Save a `Project: <name>` pack with `follow: true` and no skill list: its members are the project's own skill folders, so skills added to or removed from the project join or leave the pack, even while it is on. Members sync on `state`, turning the pack on, `pack/read`, the new `pack/sync`, and `afk packs use|enable|disable`. Names that a Global copy or another pack already claims are left out and listed in `packFollowSkipped`; the Packs screen shows the pack as following the project, with members changed only there.
+
+### Fixed
+
+- **CI audit passes again** with `semver` 6 pinned past GHSA-rfgr-cjwv-66j6 in lint tooling.
+
 ## v2.2.7 - 2026-12-11
 
 ### Added

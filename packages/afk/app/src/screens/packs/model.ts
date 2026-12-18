@@ -37,6 +37,10 @@ export interface PackView {
   on: boolean;
   /** Why the manifest can't be exported, or null when it can. */
   exportBlock: string | null;
+  /** The project whose skill folders are the members, when the pack follows one. */
+  follows?: string;
+  /** Project skills a following pack leaves out, with why. */
+  skipped: { name: string; reason: string }[];
 }
 
 export function groupsOf(profile: Pick<Profile, "source" | "skills" | "groups">): ProfileGroup[] {
@@ -60,7 +64,8 @@ function exportBlock(profile: Profile): string | null {
   return null;
 }
 
-export function viewPack(profile: Profile, inventory: readonly SkillEntry[], missing: readonly { name: string; reason: string }[] = []): PackView {
+export function viewPack(profile: Profile, inventory: readonly SkillEntry[], missing: readonly { name: string; reason: string }[] = [], skipped: readonly { name: string; reason: string }[] = []): PackView {
+  const follows = profile.follow ? projectOf(profile.source) : undefined;
   const installed = new Set(inventory.map(entry => entry.name));
   const reasons = new Map(missing.map(item => [item.name, item.reason]));
   const members: Member[] = groupsOf(profile).flatMap(group => {
@@ -77,12 +82,13 @@ export function viewPack(profile: Profile, inventory: readonly SkillEntry[], mis
     profile, members, hereCount, awayCount: members.length - hereCount - missingCount, missingCount,
     projects: [...new Set(members.flatMap(member => member.project ?? []))],
     scopes: profile.enabled, on: profile.enabled.includes(GLOBAL), exportBlock: exportBlock(profile),
+    ...(follows !== undefined ? { follows } : {}), skipped: [...skipped],
   };
 }
 
 export function viewPacks(state: PackState): PackView[] {
   const inventory = state.inventories[GLOBAL] ?? [];
-  return state.settings.profiles.map(profile => viewPack(profile, inventory, state.packMembersMissing?.[profile.id]));
+  return state.settings.profiles.map(profile => viewPack(profile, inventory, state.packMembersMissing?.[profile.id], state.packFollowSkipped?.[profile.id]));
 }
 
 export interface Candidate {

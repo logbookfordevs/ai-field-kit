@@ -87,6 +87,15 @@ that is on. Manifest export refuses project sources. Project rename rewrites the
 moving the folder is refused while such a pack is on, and removing the project is refused
 while any pack takes skills from it.
 
+A pack with a single project source can **follow** it (`follow: true`, saved without
+`skills`): its members are that project's own skill folders, so skills added to or removed from
+the project join or leave the pack. `state`, `activation`, `pack/read` and `pack/sync` (and
+`afk packs use|enable|disable`) bring the saved members in step, exposing new ones where the
+pack is on and withdrawing only AFK-owned links for removed ones. A followed pack's definition
+hash covers its source, not its members, so activation survives the change. Names a Global
+copy or another pack already claims are left out and listed in `packFollowSkipped`. Members of
+a followed pack are changed only in the project; saving it with an explicit list stops following.
+
 A pack that is on can be edited. It stays on, added skills are exposed in each enabled
 target, dropped skills lose only AFK-owned links, and a failure restores the previous pack.
 
@@ -291,7 +300,7 @@ after target review; removing bookmarks does not uninstall anything.
 Create pack opens a draft with the source name and selected members, or discovers
 all current members for All skills. Review and saving are explicit; the bookmark and
 activation remain unchanged. Packs retain explicit selections rather than following
-later source edits.
+later source edits, except a pack that follows a project.
 
 Packs can be published and shared as `skill-stack.v1` manifests. Import accepts pasted
 JSON or a direct HTTPS JSON URL. Both paths validate the same manifest and show a review

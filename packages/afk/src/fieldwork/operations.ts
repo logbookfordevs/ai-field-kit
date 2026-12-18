@@ -224,7 +224,8 @@ export class FieldworkOperations {
     }
   }
 
-  private packFrom(existing: Profile | undefined, id: string, name: string, groups: ProfileGroup[], extras: { description?: string; origin?: string; sourceNames?: Record<string, string> }): Profile {
+  private packFrom(existing: Profile | undefined, id: string, name: string, groups: ProfileGroup[], extras: { description?: string; origin?: string; sourceNames?: Record<string, string>; follow?: boolean }): Profile {
+    if (existing?.follow && extras.follow === undefined) throw new Error(`${existing.name} follows the ${sourceProject(existing.source)} project, so its members are that project's skills. Add or remove them in the project.`);
     const merged = new Map<string, string[]>();
     for (const group of groups) merged.set(group.source, [...new Set([...(merged.get(group.source) ?? []), ...group.skills])]);
     const combined = [...merged].map(([source, skills]) => ({ source, skills }));
@@ -236,9 +237,51 @@ export class FieldworkOperations {
     return {
       id, name, source: combined[0]!.source, skills: combined.flatMap(group => group.skills),
       ...(combined.length > 1 ? { groups: combined } : {}),
+      ...(extras.follow ? { follow: true } : {}),
       ...(description ? { description } : {}), ...(origin ? { origin } : {}), ...(sourceNames ? { sourceNames } : {}),
       enabled: existing?.enabled ?? [], ready: existing?.ready ?? false,
     };
+  }
+
+  /** A followed pack's members: the project's own skill folders, less any that a Global copy or another pack already claims. Undefined while the project is away. */
+  private async followedMembers(settings: Settings, pack: Pick<Profile, "id" | "source">): Promise<{ skills: string[]; skipped: { name: string; reason: string }[] } | undefined> {
+    const project = sourceProject(pack.source);
+    if (project === undefined || (await projectStatus(this.store, settings))[project] !== "present") return undefined;
+    const root = this.library.root(settings, project);
+    const folders = (await readdir(root, { withFileTypes: true }).catch(() => [])).filter(entry => entry.isDirectory() && skillName(entry.name) && !entry.name.startsWith("."));
+    const skills: string[] = [], skipped: { name: string; reason: string }[] = [];
+    for (const { name } of folders.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (!(await stat(join(root, name, "SKILL.md")).catch(() => undefined))?.isFile()) continue;
+      try { await this.checkProjectMembers(settings, pack.id, [{ source: pack.source, skills: [name] }]); skills.push(name); }
+      catch (error) { skipped.push({ name, reason: error instanceof Error ? error.message : "Claimed elsewhere." }); }
+    }
+    return { skills, skipped };
+  }
+
+  private followSkipped: Record<string, { name: string; reason: string }[]> = {};
+
+  /** Followed packs whose saved members no longer match their project, with the members they should have. */
+  private async followDrift(settings: Settings): Promise<{ pack: Profile; skills: string[] }[]> {
+    const drift: { pack: Profile; skills: string[] }[] = [];
+    for (const pack of settings.profiles) {
+      if (!pack.follow) continue;
+      const found = await this.followedMembers(settings, pack);
+      if (!found) continue;
+      if (found.skipped.length) this.followSkipped[pack.id] = found.skipped; else delete this.followSkipped[pack.id];
+      if (found.skills.length && JSON.stringify(found.skills) !== JSON.stringify(pack.skills)) drift.push({ pack, skills: found.skills });
+    }
+    return drift;
+  }
+
+  // Runs inside the mutation queue: replacePack exposes new members and withdraws only AFK-owned links for dropped ones.
+  private async syncFollowed(): Promise<string[]> {
+    const settings = await this.store.read();
+    const changed: string[] = [];
+    for (const { pack, skills } of await this.followDrift(settings)) {
+      await this.replacePack(settings, { ...pack, skills }, [{ source: pack.source, skills }]);
+      changed.push(pack.id);
+    }
+    return changed;
   }
 
   private async installCandidates(settings: Settings, source: string, scope = "Global"): Promise<InstallCandidate[]> {
@@ -421,13 +464,23 @@ export class FieldworkOperations {
   run(operation: string, data: Record<string, unknown> = {}): Promise<unknown> {
     if (!Object.hasOwn(operationCatalog, operation)) return Promise.reject(new Error("Unknown operation. Run afk manage describe for supported operations."));
     const ready = this.projectsReady ??= this.migrateProjects();
-    const action = async (): Promise<unknown> => { await ready; return this.apply(operation as Operation, data); };
+    const action = async (): Promise<unknown> => {
+      await ready;
+      if (operation === "state" && (await this.followDrift(await this.store.read()).catch(() => [])).length) await this.queued(() => this.syncFollowed());
+      return this.apply(operation as Operation, data);
+    };
     const direct = ["state", "kit/state", "rules/state", "tool/state", "tool/run", "skills/update-state", "skills/update-cancel", "skills/install-state", "skills/install-cancel", "skills/schedule-state", "skills/schedule", "backup/state", "backup/save", "agent-folders/state", "restore/repositories", "restore/inspect", "restore/cancel"].includes(operation);
     const result = direct ? action() : this.mutations.then(action);
     if (!direct) this.mutations = result.then(() => undefined, () => undefined);
     const flight = this.nextFlight++;
     this.inFlight.set(flight, { operation, settled: result.then(() => undefined, () => undefined) });
     void this.inFlight.get(flight)!.settled.then(() => this.inFlight.delete(flight));
+    return result;
+  }
+
+  private queued<T>(work: () => Promise<T>): Promise<T> {
+    const result = this.mutations.then(work);
+    this.mutations = result.then(() => undefined, () => undefined);
     return result;
   }
 
@@ -533,6 +586,8 @@ export class FieldworkOperations {
     if (operation.startsWith("backup/") || operation.startsWith("library/")) return this.applyBackup(operation, data);
     if (operation.startsWith("restore/")) return this.applyRestore(operation, data);
     const { store, library, rules, preparation, toolRuns } = this;
+    if (operation === "pack/sync") return { changed: await this.syncFollowed(), skipped: this.followSkipped };
+    if (operation === "activation" || operation === "pack/read") await this.syncFollowed();
     const settings = await store.read();
     if (operation === "migration/preview") {
       if (settings.version !== 1) return { required: false };
@@ -712,7 +767,7 @@ export class FieldworkOperations {
         }
         if (missing.length) { profile.ready = false; packMembersMissing[profile.id] = missing; }
       }
-      return { settings, packMembersMissing, migration: { required: settings.version === 1 }, kit: kitStatus(settings, inventories.Global ?? []), settingsPath: store.path, home: store.home, inventories, nestedInventories, skillSharing, projectStatuses, projectMigration: this.projectMigration, toolRuns };
+      return { settings, packMembersMissing, packFollowSkipped: this.followSkipped, migration: { required: settings.version === 1 }, kit: kitStatus(settings, inventories.Global ?? []), settingsPath: store.path, home: store.home, inventories, nestedInventories, skillSharing, projectStatuses, projectMigration: this.projectMigration, toolRuns };
     }
     if (operation === "rules/save") {
       return await rules.saveFiles(data.files as RulesFile[], typeof data.expectedHash === "string" ? data.expectedHash : undefined);
@@ -786,8 +841,18 @@ export class FieldworkOperations {
       const existing = typeof data.id === "string" && data.id ? settings.profiles.find(profile => profile.id === data.id) : undefined;
       const name = typeof data.name === "string" && data.name.trim() ? data.name.trim() : existing?.name;
       if (!name) throw new Error("Name the pack.");
+      if (data.follow !== undefined && typeof data.follow !== "boolean") throw new Error("Provide follow as true or false.");
+      const follow = data.follow === true;
+      const id = existing?.id ?? (typeof data.id === "string" && data.id ? data.id : "profile-" + randomUUID());
       let groups: ProfileGroup[];
-      if (data.groups !== undefined) {
+      if (follow) {
+        const source = String(data.source ?? existing?.source ?? "").trim(), project = sourceProject(source);
+        if (data.groups !== undefined || data.skills !== undefined || project === undefined) throw new Error("A pack can follow one project: give source as \"Project: <configured project name>\" without skills.");
+        const found = await this.followedMembers(settings, { id, source });
+        if (!found) throw new Error(`The ${project} project is not on this machine, so there are no skills to follow.`);
+        if (!found.skills.length) throw new Error(`${project} has no skills of its own to follow${found.skipped.length ? `: ${found.skipped.map(item => item.reason).join(" ")}` : "."}`);
+        groups = [{ source, skills: found.skills }];
+      } else if (data.groups !== undefined) {
         if (!Array.isArray(data.groups) || !data.groups.length || !data.groups.every(isProfileGroup)) throw new Error("Each pack group needs a source and at least one valid skill name.");
         groups = data.groups.map(group => ({ source: group.source.trim(), skills: [...group.skills] }));
       } else {
@@ -795,8 +860,8 @@ export class FieldworkOperations {
         if (!Array.isArray(names) || !names.length || !names.every(skillName) || new Set(names).size !== names.length) throw new Error("Name the pack and choose unique members.");
         groups = [{ source: String(data.source || LOCAL_PROFILE_SOURCE), skills: names }];
       }
-      const id = existing?.id ?? (typeof data.id === "string" && data.id ? data.id : "profile-" + randomUUID());
       const pack = this.packFrom(existing, id, name, groups, {
+        follow,
         ...(typeof data.description === "string" && data.description.trim() ? { description: data.description.trim() } : {}),
         ...(data.sourceNames && typeof data.sourceNames === "object" ? { sourceNames: data.sourceNames as Record<string, string> } : {}),
       });
