@@ -4,8 +4,14 @@ packages:
 allowBuilds:
   esbuild: true
 overrides:
-  # GHSA-g3hv-75wg-m249: minimatch denial of service via globparts amplification.
-  minimatch: "^11.0.1"
+  # GHSA-g3hv-75wg-m249, GHSA-p9q2-3w37-w9wr and related: minimatch denial of service, reached through lint tooling.
+  minimatch: "^11.0.25"
+  # GHSA-69rp-mmxg-f33g: matcher advisory shared with minimatch.
+  "@isaacs/nonrecursive-glob-match": "^1.1.11"
+  # GHSA-2xrw-5p2q-h55j: js-yaml, reached through eslint configuration loading.
+  js-yaml@4: "^4.3.3"
+  # GHSA-8862-65x6-997w, GHSA-25qv-j4h4-x525 and related: ws, reached through the happy-dom test environment.
+  ws@8: "^8.23.4"
   # GHSA-g7r4-m6w7-qqqr: Windows development-server path traversal.
   esbuild: "^0.28.1"
   # GHSA-mrhx-c7xc-m3w5: Zod memory exhaustion on oversized constrained collections.
