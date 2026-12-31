@@ -15,6 +15,8 @@ afterEach(async () => {
 });
 
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
+// AFK counts an exited server as stopped before this process, its parent, has reaped it.
+const stopped = (pid: number) => vi.waitFor(() => expect(alive(pid)).toBe(false));
 const probe = { probeMs: 200 };
 
 async function unresponsiveServer(scriptName = "background.js") {
@@ -57,7 +59,7 @@ describe("a recorded server that is alive but not answering", () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
     await stopBackground(server.home, { ...probe, confirm });
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining(String(server.pid)));
-    expect(alive(server.pid)).toBe(false);
+    await stopped(server.pid);
   });
 
   it("stays running when the confirmation is declined", async () => {
@@ -71,7 +73,7 @@ describe("a recorded server that is alive but not answering", () => {
     const server = await unresponsiveServer();
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     await stopBackground(server.home, { ...probe, force: true });
-    expect(alive(server.pid)).toBe(false);
+    await stopped(server.pid);
     await expect(stat(server.receipt)).rejects.toThrow();
     expect(log.mock.calls.flat().join("\n")).toContain("stopped");
     await backgroundStatus(server.home, probe);
@@ -83,7 +85,7 @@ describe("a recorded server that is alive but not answering", () => {
     vi.stubEnv("PATH", "");
     vi.spyOn(console, "log").mockImplementation(() => {});
     await stopBackground(server.home, { ...probe, force: true });
-    expect(alive(server.pid)).toBe(false);
+    await stopped(server.pid);
   });
 
   it("is never killed when the recorded PID is not an AFK server", async () => {
@@ -104,7 +106,9 @@ describe("a recorded server that is alive but not answering", () => {
 describe.runIf(process.platform === "linux")("a recorded server that exited but was never reaped", () => {
   it("counts as stopped", async () => {
     const home = await mkdtemp(join(tmpdir(), "afk-zombie-"));
-    const parent = spawn("sh", ["-c", "sh -c 'exit 0' & echo $!; exec sleep 30"], { stdio: ["ignore", "pipe", "ignore"] });
+    // The child exits only once its parent has become sleep, which never reaps it; a shell might.
+    const child = 'until read name < /proc/$PPID/comm && [ "$name" = sleep ]; do :; done';
+    const parent = spawn("sh", ["-c", `sh -c '${child}' & echo $!; exec sleep 30`], { stdio: ["ignore", "pipe", "ignore"] });
     cleanup.push(async () => { parent.kill("SIGKILL"); await rm(home, { recursive: true, force: true }); });
     const pid = await new Promise<number>(accept => parent.stdout.once("data", data => accept(Number(String(data).trim()))));
     await vi.waitFor(async () => expect(await readFile(`/proc/${pid}/stat`, "utf8")).toContain(") Z "));
