@@ -11,6 +11,8 @@ This changelog tracks meaningful updates by version and date.
 
 ## Next Release
 
+## v2.2.9 - 2026-12-31
+
 ### Changed
 
 - **Linux is documented as supported,** alongside macOS. The READMEs and the website list what AFK needs.
