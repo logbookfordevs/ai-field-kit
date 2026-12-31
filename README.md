@@ -14,6 +14,23 @@ on demand without turning it on.
 AFK 2.0 is released. Unreleased changes in this checkout are listed under
 **Next Release** in the [changelog](CHANGELOG.md).
 
+## Install
+
+AFK runs on macOS and Linux with Node.js 20 or newer. Your library and its backup need Git.
+
+```sh
+npm install -g @logbookfordevs/afk
+afk
+```
+
+Or use the install script, which needs `bash` and `curl`:
+
+```sh
+curl -fsSL https://ai-field-kit.logbookfordevs.com/install.sh | bash
+```
+
+On a machine without a browser, `afk --no-open` only prints the address.
+
 ## Run the local build
 
 Requires Node.js 20 or newer and the repository's configured pnpm version.
