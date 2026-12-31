@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,8 +14,16 @@ function paths(home: string) {
   return { directory, receipt: resolve(directory, "server.json"), log: resolve(home, ".afk/background.log") };
 }
 function alive(pid: number): boolean {
-  try { process.kill(pid, 0); return true; }
+  try { process.kill(pid, 0); return !zombie(pid); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ESRCH") return false; throw error; }
+}
+// A container without an init process never reaps an exited server, and signal 0 still reaches it.
+function zombie(pid: number): boolean {
+  if (process.platform !== "linux") return false;
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    return stat.slice(stat.lastIndexOf(")") + 2).startsWith("Z");
+  } catch { return false; }
 }
 async function receipt(home: string): Promise<Receipt | undefined> {
   try {
@@ -75,6 +84,10 @@ export async function stopBackground(home: string, options: ProbeOptions & { for
 
 async function processCommand(pid: number): Promise<string> {
   if (process.platform === "win32") return "background.js";
+  if (process.platform === "linux") {
+    const command = await readFile(`/proc/${pid}/cmdline`, "utf8").catch(() => "");
+    if (command) return command.replaceAll("\0", " ");
+  }
   const result = await runCommand({ command: "ps", args: ["-p", String(pid), "-o", "command="], step: "Checking the recorded process", idleTimeoutMs: 5000, timeoutMs: 10_000 }).catch(() => undefined);
   return result?.output ?? "";
 }

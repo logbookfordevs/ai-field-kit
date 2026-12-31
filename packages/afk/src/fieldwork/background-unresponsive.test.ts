@@ -11,6 +11,7 @@ afterEach(async () => {
   for (const action of cleanup.reverse()) await action();
   cleanup.length = 0;
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
@@ -77,6 +78,14 @@ describe("a recorded server that is alive but not answering", () => {
     expect(log.mock.calls.flat().at(-1)).toBe("AFK background is not running.");
   });
 
+  it.runIf(process.platform === "linux")("is stopped by stop --force on a Linux system without ps", async () => {
+    const server = await unresponsiveServer();
+    vi.stubEnv("PATH", "");
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    await stopBackground(server.home, { ...probe, force: true });
+    expect(alive(server.pid)).toBe(false);
+  });
+
   it("is never killed when the recorded PID is not an AFK server", async () => {
     const server = await unresponsiveServer("something-else.js");
     await expect(stopBackground(server.home, { ...probe, force: true })).rejects.toThrow("not an AFK background server");
@@ -89,5 +98,24 @@ describe("a recorded server that is alive but not answering", () => {
     await expect(startBackground(new SettingsStore(server.home), 0, probe)).rejects.toThrow(`PID ${server.pid}`);
     await expect(restartBackground(server.home, probe)).rejects.toThrow("afk stop --force");
     expect(alive(server.pid)).toBe(true);
+  });
+});
+
+describe.runIf(process.platform === "linux")("a recorded server that exited but was never reaped", () => {
+  it("counts as stopped", async () => {
+    const home = await mkdtemp(join(tmpdir(), "afk-zombie-"));
+    const parent = spawn("sh", ["-c", "sh -c 'exit 0' & echo $!; exec sleep 30"], { stdio: ["ignore", "pipe", "ignore"] });
+    cleanup.push(async () => { parent.kill("SIGKILL"); await rm(home, { recursive: true, force: true }); });
+    const pid = await new Promise<number>(accept => parent.stdout.once("data", data => accept(Number(String(data).trim()))));
+    await vi.waitFor(async () => expect(await readFile(`/proc/${pid}/stat`, "utf8")).toContain(") Z "));
+    await mkdir(join(home, ".afk/background"), { recursive: true });
+    await writeFile(join(home, ".afk/background/server.json"), JSON.stringify({ pid, url: "http://127.0.0.1:1", token: "secret" }));
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    const code = await backgroundStatus(home, probe);
+
+    expect(alive(pid)).toBe(true);
+    expect(code).toBe(0);
+    expect(log).toHaveBeenCalledWith("AFK background is not running.");
   });
 });

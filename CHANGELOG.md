@@ -11,6 +11,15 @@ This changelog tracks meaningful updates by version and date.
 
 ## Next Release
 
+### Changed
+
+- **Linux is documented as supported,** alongside macOS. The READMEs and the website list what AFK needs.
+
+### Fixed
+
+- **`afk stop --force` works on minimal Linux systems** such as Alpine and Debian slim, where AFK could not recognize its own server and refused to stop it.
+- **`afk stop` and `afk restart` no longer wait for a server that already exited** in a Linux container without an init process.
+
 ## v2.2.8 - 2026-12-18
 
 ### Added

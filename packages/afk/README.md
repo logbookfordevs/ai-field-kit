@@ -5,6 +5,7 @@
 > [pre-2.0 releases](https://github.com/logbookfordevs/ai-field-kit/releases).
 
 A local web workspace for the skills and tools you use with coding agents.
+Runs on macOS and Linux with Node.js 20 or newer. Your library and its backup need Git.
 
 AFK 2.0 is released. Build this checkout to try changes listed under **Next Release**
 in the [changelog](../../CHANGELOG.md) before they are published.
